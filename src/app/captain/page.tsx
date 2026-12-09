@@ -119,7 +119,7 @@ export default function CaptainPortal() {
 
   const fetchOrders = async () => {
     try {
-      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing", { cache: 'no-store' });
+      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing&limit=300", { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {

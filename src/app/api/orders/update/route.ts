@@ -124,7 +124,7 @@ export async function POST(req: Request) {
         DB_TIMEOUT_MS
       );
       if (error) throw new Error(error.message);
-      after(() => broadcastPing('orders'));
+      after(() => broadcastPing('orders', { tables: [...Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))), cleanTargetTable] }));
       return NextResponse.json({ success: true, message: `Table shifted to ${cleanTargetTable}` }, { status: 200 });
     }
 
@@ -202,7 +202,7 @@ export async function POST(req: Request) {
         if (error) throw new Error(error.message);
       }
 
-      after(() => broadcastPing('orders'));
+      after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
       return NextResponse.json({ success: true, message: 'Orders updated securely', grandTotal }, { status: 200 });
     }
 
@@ -214,7 +214,7 @@ export async function POST(req: Request) {
     );
     if (error) throw new Error(error.message);
 
-    after(() => broadcastPing('orders'));
+    after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
     return NextResponse.json({ success: true, message: 'Orders updated securely' }, { status: 200 });
   } catch (error: any) {
     console.error('Orders update API error:', error);

@@ -29,7 +29,13 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
   };
 
   const refetchRef = React.useRef<() => void>(() => {});
-  useLive((kind) => { if (kind !== 'alerts') refetchRef.current(); });
+  useLive((kind, p) => {
+    if (kind === 'alerts') return;
+    // Only react to pings about MY table (avoids every guest refetching on every order)
+    const t = p?.tables ?? (p?.table != null ? [p.table] : null);
+    if (Array.isArray(t) && !t.map(String).includes(String(tableId))) return;
+    refetchRef.current();
+  });
 
   useEffect(() => {
     const completedSeen = { current: null as Set<string> | null };
