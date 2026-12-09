@@ -1,6 +1,5 @@
 "use client"
 import React, { useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase"
 import toast from "react-hot-toast"
 import { openWhatsApp, formatReservationWhatsAppMessage } from "@/lib/whatsapp"
 
@@ -10,33 +9,27 @@ export default function ReservationsPage() {
 
   const fetchReservations = async () => {
     setLoading(true)
-    const { data } = await supabase
-      .from('orders')
-      .select('*')
-      .eq('table_number', 'RESERVATION')
-      .order('created_at', { ascending: false })
-      .limit(50)
-      
-    if (data) {
-      setReservations(data)
-    }
+    try {
+      const r = await fetch('/api/orders?table=RESERVATION&limit=50', { cache: 'no-store' })
+      const j = r.ok ? await r.json() : null
+      if (j?.success) {
+        setReservations(prev => {
+          if (prev.length > 0 && j.orders.length > prev.length) {
+            toast.success('New Table Reservation Received!', { icon: '🔔' })
+          }
+          return j.orders
+        })
+      }
+    } catch {}
     setLoading(false)
   }
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data load on mount
     fetchReservations()
 
-    const channel = supabase
-      .channel('reservations-channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: "table_number=eq.RESERVATION" }, (payload) => {
-        if (payload.eventType === 'INSERT') {
-          toast.success('New Table Reservation Received!', { icon: '🔔' })
-        }
-        fetchReservations()
-      })
-      .subscribe()
-
-    return () => { supabase.removeChannel(channel) }
+    const interval = setInterval(fetchReservations, 10000)
+    return () => clearInterval(interval)
   }, [])
 
   const handleConfirm = async (res: any) => {

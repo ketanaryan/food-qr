@@ -4,6 +4,8 @@ import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { 
   getInventoryStore, 
   saveInventoryStore, 
+  readInventory,
+  mutateInventory,
   recordStockInward, 
   recordStockWastage, 
   recordVendorPayment, 
@@ -30,7 +32,7 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, message: 'Unauthorized staff session required' }, { status: 401 });
     }
 
-    const store = getInventoryStore();
+    const store = await readInventory();
 
     // Calculate executive KPIs
     const totalValuation = store.items.reduce((acc, i) => acc + (i.currentStock * i.costPerUnit), 0);
@@ -74,6 +76,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, message: 'Missing action field' }, { status: 400 });
     }
 
+    return await mutateInventory(() => {
     const store = getInventoryStore();
 
     switch (action) {
@@ -184,6 +187,7 @@ export async function POST(req: Request) {
       default:
         return NextResponse.json({ success: false, message: `Unknown action: ${action}` }, { status: 400 });
     }
+    });
   } catch (error: any) {
     console.error('Inventory POST API error:', error);
     return NextResponse.json({ success: false, message: error.message || 'Server error' }, { status: 500 });

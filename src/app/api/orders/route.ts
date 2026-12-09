@@ -1,20 +1,29 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { NextResponse, after } from 'next/server';
+import { randomInt } from 'crypto';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { verifyTableToken } from '@/lib/security';
-import { insertLocalOrder, getLocalOrders } from '@/lib/ordersStore';
-import { depleteStockForOrderItems } from '@/lib/inventoryStore';
+import { depleteStockForOrderItems, mutateInventory } from '@/lib/inventoryStore';
+import { broadcastPing } from '@/lib/live';
 import { DEFAULT_MENU_ITEMS } from '@/lib/defaultMenu';
-import { runWithFastTimeout } from '@/lib/supabaseBreaker';
+import { withTimeout } from '@/lib/supabaseBreaker';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
+import { getClientIp } from '@/lib/env';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
+export const dynamic = 'force-dynamic';
 
-// In-memory rate limiting map (IP and Table based)
+// ---- Single-process in-memory state (deployment target: ONE always-on Node server) ----
 const ipRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const tableRateLimitMap = new Map<string, number>();
+let menuCache: { at: number; items: any[] } | null = null;
+
+const MENU_CACHE_MS = 30_000;
+const TABLE_COOLDOWN_MS = 6000;
+
+// Periodically purge expired entries so the maps cannot grow without bound.
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of ipRateLimitMap) if (v.resetAt <= now) ipRateLimitMap.delete(k);
+}, 60_000).unref?.();
 
 function sanitizeText(str: string): string {
   return String(str || '')
@@ -23,19 +32,28 @@ function sanitizeText(str: string): string {
     .slice(0, 500);
 }
 
+async function getMenuItems(): Promise<any[]> {
+  if (menuCache && Date.now() - menuCache.at < MENU_CACHE_MS) return menuCache.items;
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await withTimeout(() => supabase.from('menu').select('*'), 8000);
+  if (error) throw new Error(`Menu lookup failed: ${error.message}`);
+  const items = data && data.length > 0 ? (data as any[]) : DEFAULT_MENU_ITEMS;
+  menuCache = { at: Date.now(), items };
+  return items;
+}
+
 export async function POST(req: Request) {
   try {
     const isStaff = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
+    const idempotencyKey = (req.headers.get('idempotency-key') || '').slice(0, 100) || null;
 
-    // 1. IP Rate Limiting (Skipped for authenticated POS/Captain staff)
+    // 1. IP Rate Limiting (skipped for authenticated staff)
     if (!isStaff) {
-      const forwarded = req.headers.get('x-forwarded-for');
-      const clientIp = (forwarded ? forwarded.split(',')[0].trim() : req.headers.get('x-real-ip')) || '127.0.0.1';
-      
+      const clientIp = getClientIp(req);
       const now = Date.now();
       const ipLimit = ipRateLimitMap.get(clientIp);
       if (ipLimit && ipLimit.resetAt > now) {
-        if (ipLimit.count >= 15) { // Max 15 orders per minute per IP
+        if (ipLimit.count >= 15) {
           return NextResponse.json(
             { success: false, message: 'Too many order attempts. Please wait 60 seconds.' },
             { status: 429 }
@@ -50,57 +68,29 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { table_number, items, token } = body;
 
-    // 2. Table Number Validation & Sanitization
+    // 2. Table validation
     const cleanTableNumber = sanitizeText(table_number).slice(0, 30);
     if (!cleanTableNumber) {
       return NextResponse.json({ success: false, message: 'Valid table identifier required' }, { status: 400 });
     }
 
-    // 2.1 Table Token Validation for Non-Staff Guests
-    if (!isStaff) {
-      const isTokenValid = verifyTableToken(cleanTableNumber, token || null);
-      if (!isTokenValid) {
-        return NextResponse.json(
-          { success: false, message: 'Invalid or expired table session. Please scan table QR code.' },
-          { status: 403 }
-        );
-      }
+    if (!isStaff && !verifyTableToken(cleanTableNumber, token || null)) {
+      return NextResponse.json(
+        { success: false, message: 'Invalid or expired table session. Please scan table QR code.' },
+        { status: 403 }
+      );
     }
 
-    // 3. Table Cooldown (Skipped for staff)
-    const now = Date.now();
-    if (!isStaff) {
-      const idempotencyKey = req.headers.get('idempotency-key');
-      const rateLimitKey = idempotencyKey || cleanTableNumber;
-      const lastOrderTime = tableRateLimitMap.get(rateLimitKey);
-      if (lastOrderTime && now - lastOrderTime < 6000) { // 6 seconds cooldown
-        return NextResponse.json(
-          { success: false, message: 'An order was just submitted. Please wait a moment.' },
-          { status: 429 }
-        );
-      }
-      tableRateLimitMap.set(rateLimitKey, now);
-    }
-
-    // 4. Cart Payload Validation
+    // 4. Cart validation
     if (!items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json({ success: false, message: 'Cart cannot be empty' }, { status: 400 });
     }
-
     if (items.length > 50) {
       return NextResponse.json({ success: false, message: 'Too many items in a single order' }, { status: 400 });
     }
 
-    // 5. Server-Side Price Verification (Fetch legitimate prices directly from DB or fallback)
-    const menuItemsList = await runWithFastTimeout(
-      async () => {
-        const { data: menuData } = await supabaseAdmin.from('menu').select('*');
-        if (menuData && menuData.length > 0) return menuData;
-        return DEFAULT_MENU_ITEMS;
-      },
-      () => DEFAULT_MENU_ITEMS,
-      600
-    );
+    // 5. Server-side price verification (authoritative menu from the database)
+    const menuItemsList = await getMenuItems();
 
     let totalAmount = 0;
     const validatedItems: any[] = [];
@@ -108,16 +98,10 @@ export async function POST(req: Request) {
     for (const item of items) {
       if (typeof item !== 'object' || !item.id) continue;
 
-      if (item.id === "NOTE") {
+      if (item.id === 'NOTE') {
         const safeNote = sanitizeText(item.name);
         if (safeNote) {
-          validatedItems.push({
-            id: 'NOTE',
-            name: safeNote,
-            qty: 1,
-            image: null,
-            price: 0,
-          });
+          validatedItems.push({ id: 'NOTE', name: safeNote, qty: 1, image: null, price: 0 });
         }
         continue;
       }
@@ -125,9 +109,8 @@ export async function POST(req: Request) {
       const qty = parseInt(String(item.qty !== undefined ? item.qty : (item.quantity !== undefined ? item.quantity : 1)), 10);
       if (isNaN(qty) || qty <= 0 || qty > 100) continue;
 
-      // Match against DB prices to prevent tampering, with fallback for custom staff items
-      const menuDbItem = menuItemsList.find((m) => 
-        String(m.id) === String(item.id) || 
+      const menuDbItem = menuItemsList.find((m) =>
+        String(m.id) === String(item.id) ||
         (item.name && String(m.name || '').toLowerCase().trim() === String(item.name).toLowerCase().trim())
       );
       if (menuDbItem) {
@@ -140,7 +123,7 @@ export async function POST(req: Request) {
           price: Number(menuDbItem.price),
         });
       } else if (isStaff && item.name && item.price !== undefined) {
-        // Authenticated Staff Only (POS & Captain can enter custom off-menu items)
+        // Authenticated staff may enter custom off-menu items
         const customPrice = Math.max(0, Number(item.price) || 0);
         totalAmount += customPrice * qty;
         validatedItems.push({
@@ -153,141 +136,174 @@ export async function POST(req: Request) {
       }
     }
 
-    if (validatedItems.length === 0) {
+    if (!validatedItems.some(i => i.id !== 'NOTE')) {
       return NextResponse.json({ success: false, message: 'No valid items found in order' }, { status: 400 });
     }
 
-    // 6. Secure Database Insert with High-Speed Timeout Fallback
-    const orderNumber = Math.floor(1000 + Math.random() * 9000).toString();
-    let createdOrder: any = await runWithFastTimeout(
-      async () => {
-        const { data, error } = await supabaseAdmin.from('orders').insert({
-          table_number: cleanTableNumber,
-          status: 'received',
-          items: JSON.stringify(validatedItems),
-          total_amount: totalAmount,
-          order_number: orderNumber,
-        }).select().single();
+    // 6. Insert into the database. If this fails the caller is told so and can retry;
+    //    we never park the order somewhere the kitchen can't see it.
+    const supabase = getSupabaseAdmin();
 
-        if (!error && data) return data;
-        return null;
-      },
-      () => null,
-      600
-    );
-
-    if (!createdOrder) {
-      createdOrder = insertLocalOrder({
-        table_number: cleanTableNumber,
-        status: 'received',
-        items: JSON.stringify(validatedItems),
-        total_amount: totalAmount,
-        order_number: orderNumber,
-      });
+    // Duplicate-submit protection that works across serverless instances (state lives in the DB):
+    //  - same Idempotency-Key  => return the order already created (double tap / network retry)
+    //  - guests: no 2nd order for the same table within a few seconds
+    if (idempotencyKey) {
+      const { data: dup, error: dupErr } = await withTimeout(
+        () => supabase.from('orders').select('*').eq('client_key', idempotencyKey).maybeSingle(), 8000);
+      if (!dupErr && dup) {
+        return NextResponse.json(
+          { success: true, message: 'Order placed securely', orderNumber: dup.order_number, order: dup }, { status: 200 });
+      }
+      // dupErr (e.g. column not migrated yet) is ignored: we simply skip this protection.
+    }
+    if (!isStaff) {
+      const since = new Date(Date.now() - TABLE_COOLDOWN_MS).toISOString();
+      const { data: recent } = await withTimeout(
+        () => supabase.from('orders').select('id').eq('table_number', cleanTableNumber).gte('created_at', since).limit(1), 8000);
+      if (recent && recent.length > 0) {
+        return NextResponse.json(
+          { success: false, message: 'An order was just submitted. Please wait a moment.' }, { status: 429 });
+      }
     }
 
-    // 7. Auto-Deplete Raw Ingredients from Kitchen Inventory via Recipe BOM
-    try {
-      depleteStockForOrderItems(orderNumber, validatedItems);
-    } catch (invErr: any) {
-      console.warn('Inventory auto-depletion notice:', invErr.message);
+    const orderNumber = String(randomInt(100000, 1000000));
+    const baseRow: Record<string, any> = {
+      table_number: cleanTableNumber,
+      status: 'received',
+      items: JSON.stringify(validatedItems),
+      total_amount: totalAmount,
+      order_number: orderNumber,
+    };
+    let insertRes = await withTimeout(
+      () => supabase.from('orders').insert(idempotencyKey ? { ...baseRow, client_key: idempotencyKey } : baseRow).select().single(), 8000);
+    if (insertRes.error && idempotencyKey) {
+      const e: any = insertRes.error;
+      if (e.code === '23505') {
+        // A parallel request with the same Idempotency-Key won the race: return ITS order, never a 2nd one.
+        const { data: winner } = await withTimeout(
+          () => supabase.from('orders').select('*').eq('client_key', idempotencyKey).maybeSingle(), 8000);
+        if (winner) {
+          return NextResponse.json(
+            { success: true, message: 'Order placed securely', orderNumber: winner.order_number, order: winner }, { status: 200 });
+        }
+      } else if (e.code === '42703' || e.code === 'PGRST204' || /column/i.test(String(e.message))) {
+        // client_key column not migrated yet: place the order without duplicate protection
+        insertRes = await withTimeout(() => supabase.from('orders').insert(baseRow).select().single(), 8000);
+      }
+    }
+    const { data: createdOrder, error: insertError } = insertRes;
+
+    if (insertError || !createdOrder) {
+      throw new Error(`Order insert failed: ${insertError?.message || 'no row returned'}`);
     }
 
-    return NextResponse.json({
-      success: true,
-      message: 'Order placed securely',
-      orderNumber,
-      order: createdOrder
-    }, { status: 200 });
+    // 7. After the response is sent: instant screen refresh + stock deduction (not on the guest's critical path)
+    after(async () => {
+      await broadcastPing('orders', { table: cleanTableNumber, event: 'new' });
+      try {
+        await mutateInventory(() => depleteStockForOrderItems(orderNumber, validatedItems));
+      } catch (invErr: any) {
+        console.error('[inventory] stock deduction FAILED for order', orderNumber, invErr?.message);
+      }
+    });
+
+    const response = { success: true, message: 'Order placed securely', orderNumber, order: createdOrder };
+    return NextResponse.json(response, { status: 200 });
   } catch (error) {
     console.error('Checkout API error:', error);
-    return NextResponse.json({ success: false, message: 'Server error' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: 'Could not place the order right now. Please try again in a moment.' },
+      { status: 503 }
+    );
   }
 }
+
+const GUEST_VISIBLE_HOURS = 8;
+const STAFF_DEFAULT_LIMIT = 1000;
+const STAFF_MAX_LIMIT = 5000;
 
 export async function GET(req: Request) {
   try {
     const isStaff = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
     const url = new URL(req.url);
     const table = url.searchParams.get('table');
+    const token = url.searchParams.get('token');
     const statusParam = url.searchParams.get('status');
     const orderIdParam = url.searchParams.get('id');
+    const excludeParam = url.searchParams.get('exclude');
+    const fromParam = url.searchParams.get('from');
+    const toParam = url.searchParams.get('to');
+    const limitParam = parseInt(url.searchParams.get('limit') || '', 10);
 
-    const getLocalFilteredOrders = () => {
-      const localOrders = getLocalOrders();
-      let filtered = [...localOrders];
-      if (orderIdParam) {
-        filtered = filtered.filter(o => String(o.id) === String(orderIdParam));
+    // Guests may only read their OWN table, proven by the signed QR token.
+    if (!isStaff) {
+      if (!table || !verifyTableToken(table, token)) {
+        return NextResponse.json(
+          { success: false, orders: [], error: 'Unauthorized' },
+          { status: 401, headers: { 'Cache-Control': 'no-store' } }
+        );
       }
-      if (table) {
-        filtered = filtered.filter(o => String(o.table_number) === String(table));
-      }
-      if (statusParam) {
-        const statuses = statusParam.split(',').map(s => s.trim()).filter(Boolean);
-        if (statuses.length > 0) {
-          filtered = filtered.filter(o => statuses.includes(o.status));
-        }
-      }
-      return filtered;
-    };
-
-    // 1. High-Speed Hybrid Orders Fetch (Circuit Breaker Protected)
-    const orders = await runWithFastTimeout(
-      async () => {
-        let query = supabaseAdmin
-          .from('orders')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (orderIdParam) {
-          query = query.eq('id', orderIdParam);
-        }
-        if (table) {
-          query = query.eq('table_number', table);
-        }
-        if (statusParam) {
-          const statuses = statusParam.split(',').map(s => s.trim()).filter(Boolean);
-          if (statuses.length > 0) {
-            query = query.in('status', statuses);
-          }
-        }
-
-        const { data, error } = await query;
-        if (!error && Array.isArray(data) && data.length > 0) {
-          return data;
-        }
-        return getLocalFilteredOrders();
-      },
-      getLocalFilteredOrders,
-      500
-    );
-
-    // Deduplicate uniquely by id and order_number
-    const seenIds = new Set<string>();
-    const seenNums = new Set<string>();
-    const uniqueOrders: any[] = [];
-    for (const o of orders) {
-      const idKey = String(o.id);
-      const numKey = o.order_number ? String(o.order_number) : '';
-      if (seenIds.has(idKey) || (numKey && seenNums.has(numKey))) {
-        continue;
-      }
-      seenIds.add(idKey);
-      if (numKey) seenNums.add(numKey);
-      uniqueOrders.push(o);
     }
 
-    return NextResponse.json({
-      success: true,
-      orders: uniqueOrders
-    }, { 
-      status: 200,
-      headers: {
-        'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate'
+    const supabase = getSupabaseAdmin();
+    let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
+
+    if (orderIdParam) query = query.eq('id', orderIdParam);
+    if (table) query = query.eq('table_number', table);
+    if (statusParam) {
+      const statuses = statusParam.split(',').map(s => s.trim()).filter(Boolean);
+      if (statuses.length > 0) query = query.in('status', statuses);
+    }
+    if (!isStaff) {
+      const since = new Date(Date.now() - GUEST_VISIBLE_HOURS * 3600 * 1000).toISOString();
+      query = query.gte('created_at', since).limit(100);
+    } else {
+      // Staff-only filters (used by dashboard / sales / reservations / cashier screens)
+      if (excludeParam) {
+        for (const st of excludeParam.split(',').map(x => x.trim()).filter(Boolean)) {
+          query = query.neq('status', st);
+        }
       }
-    });
+      if (fromParam && !isNaN(Date.parse(fromParam))) query = query.gte('created_at', fromParam);
+      if (toParam && !isNaN(Date.parse(toParam))) query = query.lte('created_at', toParam);
+      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, STAFF_MAX_LIMIT) : STAFF_DEFAULT_LIMIT;
+      query = query.limit(limit);
+    }
+
+    const { data, error } = await withTimeout(() => query, 8000);
+    if (error) throw new Error(error.message);
+
+    const seenIds = new Set<string>();
+    const uniqueOrders: any[] = [];
+    for (const o of (data || []) as any[]) {
+      const idKey = String(o.id);
+      if (seenIds.has(idKey)) continue;
+      seenIds.add(idKey);
+
+      if (!isStaff) {
+        // Strip private metadata (customer phone, payment info) from guest responses.
+        const { customer_phone, payment_method, ...rest } = o;
+        let guestItems = rest.items;
+        try {
+          const parsed = typeof guestItems === 'string' ? JSON.parse(guestItems) : guestItems;
+          if (Array.isArray(parsed)) {
+            guestItems = JSON.stringify(
+              parsed.filter((i: any) => i && i.id !== 'CUSTOMER_INFO' && i.id !== 'PAYMENT_METHOD')
+            );
+          }
+        } catch {}
+        uniqueOrders.push({ ...rest, items: guestItems });
+      } else {
+        uniqueOrders.push(o);
+      }
+    }
+
+    return NextResponse.json(
+      { success: true, orders: uniqueOrders },
+      { status: 200, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
+    );
   } catch (error: any) {
     console.error('GET /api/orders error:', error);
-    return NextResponse.json({ success: false, orders: [], error: 'Failed to fetch orders' }, { status: 500 });
+    return NextResponse.json({ success: false, orders: [], error: 'Failed to fetch orders' }, { status: 503 });
   }
 }

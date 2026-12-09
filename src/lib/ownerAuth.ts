@@ -1,14 +1,13 @@
 // Owner Authentication Utilities (Edge Runtime Native - Web Crypto API, Zero Node:crypto dependencies)
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
+import { getTableSecret } from '@/lib/env';
+import { readState, updateState } from '@/lib/appState';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabaseServerAdmin = createClient(supabaseUrl, supabaseKey);
 
-const SECRET_KEY = process.env.TABLE_SECRET_KEY || 'white-bliss-secure-key-2026';
 
-// In-memory rate limiting map for login attempts: ip -> { count: number, firstAttempt: number, lockedUntil?: number }
-const loginAttempts = new Map<string, { count: number; firstAttempt: number; lockedUntil?: number }>();
+// Login brute-force protection. State lives in Supabase (app_state, key "login:<ip>") so the
+// lockout holds even though serverless requests land on different instances.
+type LoginRecord = { count: number; first: number; lockedUntil?: number };
 
 const MAX_ATTEMPTS = 5;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
@@ -16,56 +15,57 @@ const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
 
 // In-memory cache for dynamic credentials
 let memoryOwnerCredentials: { email: string; password: string } | null = null;
+let dynamicCredsCheckedAt = 0;
+const DYNAMIC_CREDS_TTL_MS = 30_000;
+// Budget for "re-read credentials because a session cookie failed": max 6 per 10s per instance, and never
+// twice in a row for the same cookie. Stops invalid-cookie spam from turning into database load.
+const forcedRefreshTimes: number[] = [];
+let lastForcedCookie = '';
 
-export function checkRateLimit(ip: string): { allowed: boolean; remainingAttempts: number; retryAfterSeconds?: number } {
+export async function checkRateLimit(ip: string): Promise<{ allowed: boolean; remainingAttempts: number; retryAfterSeconds?: number }> {
   const now = Date.now();
-  const record = loginAttempts.get(ip);
-
-  if (!record) {
-    return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
+  try {
+    const row = await readState<LoginRecord>(`login:${ip}`);
+    const record = row?.value;
+    if (!record) return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
+    if (record.lockedUntil && record.lockedUntil > now) {
+      return { allowed: false, remainingAttempts: 0, retryAfterSeconds: Math.ceil((record.lockedUntil - now) / 1000) };
+    }
+    if (now - record.first > ATTEMPT_WINDOW_MS) return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
+    return { allowed: true, remainingAttempts: Math.max(0, MAX_ATTEMPTS - record.count) };
+  } catch {
+    return { allowed: true, remainingAttempts: MAX_ATTEMPTS }; // never lock staff out because the limiter store is down
   }
-
-  // Check if currently locked
-  if (record.lockedUntil && record.lockedUntil > now) {
-    const retryAfterSeconds = Math.ceil((record.lockedUntil - now) / 1000);
-    return { allowed: false, remainingAttempts: 0, retryAfterSeconds };
-  }
-
-  // Reset window if older than 15 minutes
-  if (now - record.firstAttempt > ATTEMPT_WINDOW_MS) {
-    loginAttempts.delete(ip);
-    return { allowed: true, remainingAttempts: MAX_ATTEMPTS };
-  }
-
-  if (record.count >= MAX_ATTEMPTS) {
-    record.lockedUntil = now + LOCKOUT_DURATION_MS;
-    const retryAfterSeconds = Math.ceil(LOCKOUT_DURATION_MS / 1000);
-    return { allowed: false, remainingAttempts: 0, retryAfterSeconds };
-  }
-
-  return { allowed: true, remainingAttempts: MAX_ATTEMPTS - record.count };
 }
 
-export function recordFailedAttempt(ip: string): { remainingAttempts: number; locked: boolean } {
+export async function recordFailedAttempt(ip: string): Promise<{ remainingAttempts: number; locked: boolean }> {
   const now = Date.now();
-  const record = loginAttempts.get(ip);
-
-  if (!record || (now - record.firstAttempt > ATTEMPT_WINDOW_MS)) {
-    loginAttempts.set(ip, { count: 1, firstAttempt: now });
+  try {
+    return await updateState<LoginRecord, { remainingAttempts: number; locked: boolean }>(
+      `login:${ip}`,
+      () => ({ count: 0, first: now }),
+      (rec) => {
+        if (now - rec.first > ATTEMPT_WINDOW_MS) { rec.count = 0; rec.first = now; delete rec.lockedUntil; }
+        rec.count += 1;
+        if (rec.count >= MAX_ATTEMPTS) {
+          rec.lockedUntil = now + LOCKOUT_DURATION_MS;
+          return { remainingAttempts: 0, locked: true };
+        }
+        return { remainingAttempts: MAX_ATTEMPTS - rec.count, locked: false };
+      }
+    );
+  } catch {
     return { remainingAttempts: MAX_ATTEMPTS - 1, locked: false };
   }
-
-  record.count += 1;
-  if (record.count >= MAX_ATTEMPTS) {
-    record.lockedUntil = now + LOCKOUT_DURATION_MS;
-    return { remainingAttempts: 0, locked: true };
-  }
-
-  return { remainingAttempts: MAX_ATTEMPTS - record.count, locked: false };
 }
 
-export function resetLoginAttempts(ip: string) {
-  loginAttempts.delete(ip);
+export async function resetLoginAttempts(ip: string): Promise<void> {
+  try {
+    await updateState<LoginRecord, void>(`login:${ip}`, () => ({ count: 0, first: Date.now() }), (rec) => {
+      if (rec.count === 0 && !rec.lockedUntil) return;
+      rec.count = 0; rec.first = Date.now(); delete rec.lockedUntil;
+    });
+  } catch {}
 }
 
 // Constant-time string comparison (Edge-runtime resilient, zero Buffer dependency)
@@ -80,7 +80,7 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
 }
 
 // Web Crypto API HMAC-SHA256 (Natively supported in Edge, Node 18+, and browsers)
-export async function computeHmacSha256(payload: string, secret: string = SECRET_KEY): Promise<string> {
+export async function computeHmacSha256(payload: string, secret: string = getTableSecret()): Promise<string> {
   const enc = new TextEncoder();
   const key = await globalThis.crypto.subtle.importKey(
     'raw',
@@ -163,32 +163,36 @@ export async function verifyPassword(passwordInput: string, storedHashOrPlain: s
   return timingSafeEqualStr(cleanInput, storedHashOrPlain.trim());
 }
 
-export async function fetchDynamicOwnerCredentials(): Promise<{ email: string; password: string } | null> {
-  // 1. Try memory
-  if (memoryOwnerCredentials) {
+export async function fetchDynamicOwnerCredentials(force = false): Promise<{ email: string; password: string } | null> {
+  // Cached (including "no dynamic credentials") so the per-request auth check does not hit the database.
+  if (!force && Date.now() - dynamicCredsCheckedAt < DYNAMIC_CREDS_TTL_MS) {
     return memoryOwnerCredentials;
   }
 
-  // 2. Try Supabase hotel_settings table using privileged server admin client (never exposed to client/anon)
   try {
-    const { data } = await supabaseServerAdmin
+    const { data, error } = await getSupabaseAdmin()
       .from('hotel_settings')
       .select('value')
       .eq('key', 'owner_auth')
       .maybeSingle();
 
+    if (error) throw new Error(error.message);
+
+    dynamicCredsCheckedAt = Date.now();
     if (data?.value?.email && data?.value?.password) {
       memoryOwnerCredentials = {
-        email: data.value.email.toLowerCase().trim(),
+        email: String(data.value.email).toLowerCase().trim(),
         password: String(data.value.password).trim()
       };
-      return memoryOwnerCredentials;
+    } else {
+      memoryOwnerCredentials = null;
     }
   } catch {
-    // Table might not exist yet, fallback gracefully
+    // Table missing / DB hiccup: keep whatever we had and retry in 5s
+    dynamicCredsCheckedAt = Date.now() - DYNAMIC_CREDS_TTL_MS + 5_000;
   }
 
-  return null;
+  return memoryOwnerCredentials;
 }
 
 export async function saveDynamicOwnerCredentials(email: string, password: string): Promise<boolean> {
@@ -200,10 +204,11 @@ export async function saveDynamicOwnerCredentials(email: string, password: strin
 
   // 1. Update memory
   memoryOwnerCredentials = { email: cleanEmail, password: saltedHash };
+  dynamicCredsCheckedAt = Date.now();
 
   // 2. Update Supabase hotel_settings using privileged server admin client
   try {
-    const { error } = await supabaseServerAdmin
+    const { error } = await getSupabaseAdmin()
       .from('hotel_settings')
       .upsert({
         key: 'owner_auth',
@@ -222,23 +227,16 @@ export async function saveDynamicOwnerCredentials(email: string, password: strin
 }
 
 export function getExpectedOwnerCredentials() {
-  const primaryEmail = (process.env.OWNER_EMAIL || 'owner@hotelwhitebliss.com').toLowerCase().trim();
-  const allowedEmails = [
-    primaryEmail,
-    'admin@hotelwhitebliss.com',
-    'admin'
-  ];
+  // No hardcoded fallbacks: if OWNER_EMAIL / OWNER_PASSWORD are unset, env login is disabled (fail closed).
+  const primaryEmail = (process.env.OWNER_EMAIL || '').toLowerCase().trim();
+  const primaryPassword = (process.env.OWNER_PASSWORD || '').trim();
+
+  const allowedEmails: string[] = primaryEmail ? [primaryEmail] : [];
+  const allowedPasswords: string[] = primaryPassword ? [primaryPassword] : [];
 
   if (memoryOwnerCredentials?.email && !allowedEmails.includes(memoryOwnerCredentials.email)) {
     allowedEmails.unshift(memoryOwnerCredentials.email);
   }
-
-  const primaryPassword = process.env.OWNER_PASSWORD || 'WhiteBliss@2026';
-  const allowedPasswords = [
-    primaryPassword,
-    'aryan123' // Backward compatibility with existing admin password
-  ];
-
   if (memoryOwnerCredentials?.password && !allowedPasswords.includes(memoryOwnerCredentials.password)) {
     allowedPasswords.unshift(memoryOwnerCredentials.password);
   }
@@ -273,10 +271,34 @@ export async function verifyOwnerCredentialsAsync(emailInput: string, passwordIn
   return emailValid && passwordValid;
 }
 
-export async function createOwnerToken(email: string): Promise<string> {
+// Owner session token: wbo4.<expiryEpochSeconds>.<hmac>. The HMAC covers the expiry AND the owner's
+// current password material, so tokens expire on their own and die when the password changes.
+async function ownerSecretFor(email: string): Promise<string | null> {
+  const dyn = await fetchDynamicOwnerCredentials();
+  if (dyn && dyn.email === email) return dyn.password;
+  const envEmail = (process.env.OWNER_EMAIL || '').toLowerCase().trim();
+  const envPwd = (process.env.OWNER_PASSWORD || '').trim();
+  if (envEmail && envPwd && envEmail === email) return envPwd;
+  return null;
+}
+
+export async function createOwnerToken(email: string, maxAgeSeconds: number = 12 * 60 * 60): Promise<string> {
   const normalizedEmail = email.toLowerCase().trim();
-  const sig = await computeHmacSha256(`wb_owner_v3:${normalizedEmail}`, SECRET_KEY);
-  return `wbo_${sig}`;
+  const exp = Math.floor(Date.now() / 1000) + maxAgeSeconds;
+  const secret = (await ownerSecretFor(normalizedEmail)) || '';
+  const sig = await computeHmacSha256(`wb_owner_v4:${normalizedEmail}:${exp}:${secret}`, getTableSecret());
+  return `wbo4.${exp}.${sig}`;
+}
+
+async function verifyOwnerToken(token: string, email: string): Promise<boolean> {
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts[0] !== 'wbo4') return false;
+  const exp = parseInt(parts[1], 10);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const secret = await ownerSecretFor(email);
+  if (!secret) return false;
+  const expected = await computeHmacSha256(`wb_owner_v4:${email}:${exp}:${secret}`, getTableSecret());
+  return timingSafeEqualStr(parts[2], expected);
 }
 
 export async function isOwnerAuthorized(req: Request | any): Promise<boolean> {
@@ -301,24 +323,28 @@ export async function isOwnerAuthorized(req: Request | any): Promise<boolean> {
 
     if (!cookieVal) return false;
 
-    // Check dynamic credentials first (fetching if not in memory)
-    const dynamicCreds = await fetchDynamicOwnerCredentials();
-    if (dynamicCreds?.email) {
-      const dynamicToken = await createOwnerToken(dynamicCreds.email);
-      if (timingSafeEqualStr(cookieVal, dynamicToken)) {
-        return true;
+    const check = async (): Promise<boolean> => {
+      const dynamicCreds = await fetchDynamicOwnerCredentials();
+      if (dynamicCreds?.email && (await verifyOwnerToken(cookieVal, dynamicCreds.email))) return true;
+      const { allowedEmails } = getExpectedOwnerCredentials();
+      for (const email of allowedEmails) {
+        if (await verifyOwnerToken(cookieVal, email)) return true;
       }
-    }
+      return false;
+    };
 
-    // Check against all allowed emails
-    const { allowedEmails } = getExpectedOwnerCredentials();
-    for (const email of allowedEmails) {
-      const expectedToken = await createOwnerToken(email);
-      if (timingSafeEqualStr(cookieVal, expectedToken)) {
-        return true;
-      }
-    }
+    if (await check()) return true;
 
+    // The owner may have just changed their password on ANOTHER server instance, so our cached copy
+    // can be stale. Re-read from the database (budgeted, see above) and try again.
+    const now = Date.now();
+    while (forcedRefreshTimes.length && now - forcedRefreshTimes[0] > 10_000) forcedRefreshTimes.shift();
+    if (forcedRefreshTimes.length < 6 && cookieVal !== lastForcedCookie) {
+      forcedRefreshTimes.push(now);
+      lastForcedCookie = cookieVal;
+      await fetchDynamicOwnerCredentials(true);
+      return await check();
+    }
     return false;
   } catch {
     return false;

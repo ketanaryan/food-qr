@@ -53,3 +53,10 @@ android/build
 android/app/build
 *.apk
 /apks/
+
+# mobile build artifacts / caches (large binaries do not belong in git)
+/apks/
+/android/.gradle/
+/android/build/
+/android/app/build/
+cookies.txt

@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { TrendingUp, Users, DollarSign, Activity, Clock, Receipt, Download } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { consolidateOrders, ConsolidatedBill } from "@/lib/orderConsolidation";
@@ -36,12 +35,9 @@ export default function Dashboard() {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const { data: rawOrders } = await supabase
-      .from('orders')
-      .select('*')
-      .in('status', ['completed', 'billing'])
-      .gte('created_at', sevenDaysAgo.toISOString())
-      .order('created_at', { ascending: false });
+    const ordersRes = await fetch(`/api/orders?status=completed,billing&limit=5000&from=${encodeURIComponent(sevenDaysAgo.toISOString())}`, { cache: 'no-store' });
+    const ordersJson = ordersRes.ok ? await ordersRes.json() : null;
+    const rawOrders: any[] | null = ordersJson?.success ? ordersJson.orders : null;
 
     if (rawOrders) {
       // Consolidate individual KOTs of same table session into single Bills
@@ -57,7 +53,7 @@ export default function Dashboard() {
       let netSales = 0;
       let gstAmt = 0;
       let scAmt = 0;
-      let itemsCount: Record<string, number> = {};
+      const itemsCount: Record<string, number> = {};
 
       todaysBills.forEach(b => {
         sales += b.grand_total;

@@ -1,6 +1,6 @@
 "use client"
 import React, { useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase"
+import { useLive } from "@/lib/useLive"
 import Link from "next/link"
 import { CheckCircle, Clock, Utensils, ReceiptText, ArrowLeft, Star, Bell, Receipt } from "lucide-react"
 import toast from "react-hot-toast"
@@ -20,59 +20,34 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
     if (callingWaiter) return;
     setCallingWaiter(true);
     toast.success(`Waiter has been notified! Steward is on the way to Table #${tableId}.`, { icon: "🔔" });
-    const ch = supabase.channel('cashier-alerts');
-    ch.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        ch.send({
-          type: 'broadcast',
-          event: 'waiter_called',
-          payload: { table: tableId },
-        });
-      }
-    });
-    setTimeout(() => {
-      supabase.removeChannel(ch);
-      setCallingWaiter(false);
-    }, 4000);
+    fetch('/api/waiter-call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ table: tableId, token }),
+    }).catch(() => toast.error("Could not reach the waiter. Please wave to the staff."))
+      .finally(() => setTimeout(() => setCallingWaiter(false), 4000));
   };
 
+  const refetchRef = React.useRef<() => void>(() => {});
+  useLive((kind) => { if (kind !== 'alerts') refetchRef.current(); });
+
   useEffect(() => {
+    const completedSeen = { current: null as Set<string> | null };
     const fetchOrders = async () => {
       try {
-        const res = await fetch(`/api/orders?table=${tableId}&status=received,preparing,ready,served,rejected,billing,completed`);
+        const res = await fetch(`/api/orders?table=${encodeURIComponent(tableId)}&token=${encodeURIComponent(token || '')}&status=received,preparing,ready,served,rejected,billing,completed`, { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.orders)) {
-            if (json.orders.length > 0) {
-              setOrders(json.orders);
-              if (typeof window !== 'undefined') {
-                try { localStorage.setItem(`wb_table_${tableId}_orders`, JSON.stringify(json.orders)); } catch {}
+            // Show the review prompt when one of this table's orders newly becomes "completed"
+            const doneNow = new Set<string>(json.orders.filter((o: any) => o.status === 'completed').map((o: any) => String(o.id)));
+            if (completedSeen.current) {
+              for (const id of doneNow) {
+                if (!completedSeen.current.has(id)) { setShowReview(true); break; }
               }
-              setLoading(false);
-              return;
-            } else {
-              if (typeof window !== 'undefined') {
-                try {
-                  const cached = localStorage.getItem(`wb_table_${tableId}_orders`);
-                  if (cached) {
-                    const parsed = JSON.parse(cached);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
-                      setOrders(parsed);
-                      fetch('/api/orders/sync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ orders: parsed })
-                      }).catch(() => {});
-                      setLoading(false);
-                      return;
-                    }
-                  }
-                } catch {}
-              }
-              setOrders([]);
-              setLoading(false);
-              return;
             }
+            completedSeen.current = doneNow;
+            setOrders(json.orders);
           }
         }
       } catch {} finally {
@@ -81,23 +56,14 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
     }
 
     fetchOrders();
-    const interval = setInterval(fetchOrders, 2500);
+    const interval = setInterval(fetchOrders, 6000);
+    refetchRef.current = fetchOrders;
 
-    const channel = supabase
-      .channel(`table-orders-${tableId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `table_number=eq.${tableId}` }, (payload) => {
-        if (payload.eventType === 'UPDATE' && payload.new.status === 'completed') {
-           setShowReview(true);
-        }
-        fetchOrders()
-      })
-      .subscribe()
 
     return () => {
-      supabase.removeChannel(channel)
       clearInterval(interval)
     }
-  }, [tableId])
+  }, [tableId, token])
 
   const handleRequestBill = async () => {
     toast.success("Bill requested! Preparing your final bill...");

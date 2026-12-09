@@ -1,7 +1,7 @@
 "use client";
+import Link from "next/link";
 
 import React, { useEffect, useState, use } from "react";
-import { supabase } from "@/lib/supabase";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
@@ -57,10 +57,10 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       }
 
       // Fetch from Supabase primary
-      const { data: orders, error: dbError } = await supabase
-        .from("orders")
-        .select("*")
-        .in("id", cleanOrderIds);
+      const billRes = await fetch(`/api/bill-data?ids=${cleanOrderIds.join("-")}`, { cache: "no-store" });
+      const billJson: any = billRes.ok ? await billRes.json() : null;
+      const orders: any[] | null = billJson?.success ? billJson.orders : null;
+      const dbError = !orders;
 
       if (dbError || !orders || orders.length === 0) {
         throw new Error("Bill not found. Please contact restaurant staff.");
@@ -401,12 +401,12 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
           </div>
           <h2 className="text-xl font-bold text-stone-900 mb-2">Bill Not Found</h2>
           <p className="text-sm text-stone-600 mb-6">{error}</p>
-          <a
+          <Link
             href="/"
             className="inline-block bg-[#1E1B16] text-[#A18D6D] px-6 py-2.5 rounded-xl font-semibold text-sm hover:bg-stone-900 transition-colors"
           >
             Back to Home
-          </a>
+          </Link>
         </div>
       </div>
     );

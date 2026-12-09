@@ -189,7 +189,7 @@ export default function RestaurantLanding() {
               Moments Our Guests Love
             </h2>
             <p className="text-[#A18D6D] text-xl md:text-2xl font-playfair italic">
-              Experiences Shared By Those Who've Dined With Us.
+              Experiences Shared By Those Who&apos;ve Dined With Us.
             </p>
           </div>
 
@@ -199,7 +199,7 @@ export default function RestaurantLanding() {
                 ★★★★★
               </div>
               <p className="text-gray-600 font-light leading-relaxed mb-8 text-lg">
-                "Amazing ambience and food is yum... loved everything we ordered. The Paneer Tikka Masala and Dal Makhani were exceptional."
+                &quot;Amazing ambience and food is yum... loved everything we ordered. The Paneer Tikka Masala and Dal Makhani were exceptional.&quot;
               </p>
               <h4 className="text-[#e28492] font-semibold tracking-wider uppercase text-sm">Priti Patel</h4>
             </div>
@@ -209,7 +209,7 @@ export default function RestaurantLanding() {
                 ★★★★★
               </div>
               <p className="text-gray-600 font-light leading-relaxed mb-8 text-lg">
-                "The ambience was amazing and the staff helped us through every request that we had. Would recommend to anyone and everyone to try this place."
+                &quot;The ambience was amazing and the staff helped us through every request that we had. Would recommend to anyone and everyone to try this place.&quot;
               </p>
               <h4 className="text-[#e28492] font-semibold tracking-wider uppercase text-sm">Harsh</h4>
             </div>
@@ -235,7 +235,7 @@ export default function RestaurantLanding() {
               Make A Reservation
             </h2>
             <p className="text-gray-600 text-sm font-light leading-relaxed">
-              We're excited to have you with us! Reserve your table and get ready to enjoy delicious food, warm hospitality, and a cozy dining experience.
+              We&apos;re excited to have you with us! Reserve your table and get ready to enjoy delicious food, warm hospitality, and a cozy dining experience.
             </p>
           </div>
 

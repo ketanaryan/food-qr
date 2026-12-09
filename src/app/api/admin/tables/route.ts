@@ -1,59 +1,28 @@
 import { NextResponse } from 'next/server';
-import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
+import { readState, updateState } from '@/lib/appState';
+import { generateTableToken as signTableToken } from '@/lib/security';
 import { TableSection, DEFAULT_TABLE_SECTIONS, extractAllTableNumbers } from '@/lib/tableConfig';
 
-const SECRET_KEY = process.env.TABLE_SECRET_KEY || 'white-bliss-secure-key-2026';
-const staticConfigPath = path.join(process.cwd(), 'data', 'tables-config.json');
-const writableConfigPath = (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ? path.join(os.tmpdir(), 'tables-config.json')
-  : staticConfigPath;
+const SECTIONS_KEY = 'table_sections';
 
-let memorySections: TableSection[] = [...DEFAULT_TABLE_SECTIONS];
-
-function readSections(): TableSection[] {
+async function readSections(): Promise<TableSection[]> {
   try {
-    if (fs.existsSync(writableConfigPath)) {
-      const content = fs.readFileSync(writableConfigPath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        memorySections = parsed;
-        return parsed;
-      }
-    }
-    if (fs.existsSync(staticConfigPath)) {
-      const content = fs.readFileSync(staticConfigPath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        memorySections = parsed;
-        return parsed;
-      }
-    }
-  } catch {
-    // Fallback to in-memory cache
+    const row = await readState<{ sections: TableSection[] }>(SECTIONS_KEY);
+    if (row && Array.isArray(row.value.sections) && row.value.sections.length > 0) return row.value.sections;
+  } catch (err) {
+    console.error('tables: could not read layout, using defaults', err);
   }
-  return memorySections;
+  return DEFAULT_TABLE_SECTIONS;
 }
 
-function saveSections(sections: TableSection[]) {
-  memorySections = sections;
-  try {
-    const dir = path.dirname(writableConfigPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(writableConfigPath, JSON.stringify(sections, null, 2), 'utf-8');
-  } catch {
-    // Fallback to memory in serverless environments
-  }
+async function saveSections(sections: TableSection[]): Promise<void> {
+  await updateState<{ sections: TableSection[] }, void>(SECTIONS_KEY, () => ({ sections: [] }), (v) => { v.sections = sections; });
 }
 
 export function generateTableToken(tableNumber: string) {
-  return crypto.createHmac('sha256', SECRET_KEY).update(String(tableNumber)).digest('hex').substring(0, 10);
+  return signTableToken(String(tableNumber));
 }
 
 export async function GET(req: Request) {
@@ -94,7 +63,7 @@ export async function GET(req: Request) {
   }
 
   // 3. Complete Floor & Table Layout (For POS, Captain, Cashier, and QR Studio)
-  const sections = readSections();
+  const sections = await readSections();
   const allTables = extractAllTableNumbers(sections);
 
   const tables = allTables.map(tNum => {
@@ -158,7 +127,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, message: 'Invalid floor sections format.' }, { status: 400 });
     }
 
-    saveSections(cleanSections);
+    await saveSections(cleanSections);
     const allTables = extractAllTableNumbers(cleanSections);
 
     return NextResponse.json({

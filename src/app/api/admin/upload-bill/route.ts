@@ -1,11 +1,8 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
 
 export async function POST(req: Request) {
   try {
@@ -37,7 +34,7 @@ export async function POST(req: Request) {
     const buffer = new Uint8Array(arrayBuffer);
 
     // Upload using service role key (bypasses RLS)
-    const { data, error } = await supabaseAdmin.storage
+    const { data, error } = await getSupabaseAdmin().storage
       .from('menu-images')
       .upload(`bills/${cleanFileName}`, buffer, {
         contentType: 'application/pdf',
@@ -49,7 +46,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, message: error.message }, { status: 500 });
     }
 
-    const { data: { publicUrl } } = supabaseAdmin.storage
+    const { data: { publicUrl } } = getSupabaseAdmin().storage
       .from('menu-images')
       .getPublicUrl(`bills/${cleanFileName}`);
 

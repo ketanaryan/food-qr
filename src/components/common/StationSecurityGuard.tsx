@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import React, { useState, useEffect, useCallback } from "react";
 import { 
@@ -296,10 +297,9 @@ export default function StationSecurityGuard({
 
       {/* Footer info */}
       <div className="text-center py-2 text-[11px] text-gray-500">
-        <span>Default Staff PIN: </span>
-        <code className="bg-white/10 text-gray-300 px-1.5 py-0.5 rounded font-mono">1234</code>
+        <span>Ask the owner for the Staff PIN</span>
         <span className="mx-2">•</span>
-        <a href="/" className="hover:text-gray-300 underline">Guest Site</a>
+        <Link href="/" className="hover:text-gray-300 underline">Guest Site</Link>
       </div>
 
     </div>

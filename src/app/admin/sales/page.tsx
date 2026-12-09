@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { Download, Calendar, Search, Filter, Moon, Receipt, Printer, AlertTriangle, CheckCircle2, ShieldAlert, FileText, ChevronRight, Calculator, X, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
 import { consolidateOrders, ConsolidatedBill } from "@/lib/orderConsolidation";
@@ -179,13 +178,13 @@ export default function SalesReport() {
     const [eY, eM, eD] = endDate.split('-').map(Number);
     const endObj = new Date(eY, eM - 1, eD, 23, 59, 59, 999);
 
-    const { data, error } = await supabase
-      .from('orders')
-      .select('*')
-      .in('status', ['completed', 'billing'])
-      .gte('created_at', startObj.toISOString())
-      .lte('created_at', endObj.toISOString())
-      .order('created_at', { ascending: false });
+    let data: any[] | null = null;
+    let error: any = null;
+    try {
+      const salesRes = await fetch(`/api/orders?status=completed,billing&limit=5000&from=${encodeURIComponent(startObj.toISOString())}&to=${encodeURIComponent(endObj.toISOString())}`, { cache: 'no-store' });
+      const salesJson = salesRes.ok ? await salesRes.json() : null;
+      if (salesJson?.success) data = salesJson.orders; else error = new Error('Failed to load sales');
+    } catch (e) { error = e; }
 
     if (error) {
       console.error(error);

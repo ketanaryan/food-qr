@@ -176,10 +176,12 @@ All variables documented in [`.env.example`](file:///c:/Users/KETAN/Documents/an
 * `NEXT_PUBLIC_SUPABASE_ANON_KEY`: Supabase anon key (Public)
 * `SUPABASE_SERVICE_ROLE_KEY`: Supabase secret service role key (Server-only, bypasses RLS)
 * `TABLE_SECRET_KEY`: 256-bit cryptographic HMAC secret (Server-only)
-* `OWNER_EMAIL`: Default `owner@hotelwhitebliss.com`
-* `OWNER_PASSWORD`: Default `WhiteBliss@2026`
-* `ADMIN_USERNAME`: Default `admin`
-* `ADMIN_PASSWORD`: Default `aryan123`
+* `OWNER_EMAIL` / `OWNER_PASSWORD`: REQUIRED, no defaults (owner login is disabled if unset)
+* `ADMIN_USERNAME` / `ADMIN_PASSWORD`: REQUIRED, no defaults (staff login is disabled if unset)
+* `STAFF_PIN`: optional short staff PIN, no default
+* `DATA_DIR`: persistent folder for inventory/captains/tables/day-close files
+
+Deployment: single always-on Node server only (see DEPLOY.md). Orders live ONLY in Supabase (no local fallback store).
 
 ---
 

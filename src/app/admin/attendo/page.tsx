@@ -1249,7 +1249,7 @@ export default function AttendoPage() {
 
         <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-col justify-between">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">Today's Wage Cost</span>
+            <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">Today&apos;s Wage Cost</span>
             <div className="w-7 h-7 rounded-lg bg-zinc-100 text-zinc-600 flex items-center justify-center">
               <DollarSign size={14} strokeWidth={1.75} />
             </div>
@@ -1902,7 +1902,7 @@ export default function AttendoPage() {
                       <strong className="text-zinc-900 font-mono">{req.days} Day(s) ({req.startDate} to {req.endDate})</strong>
                     </div>
                     <div className="text-zinc-500 pt-1">
-                      Reason: <span className="text-zinc-800 font-medium">"{req.reason}"</span>
+                      Reason: <span className="text-zinc-800 font-medium">&quot;{req.reason}&quot;</span>
                     </div>
                   </div>
 
@@ -2103,13 +2103,13 @@ export default function AttendoPage() {
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 block mb-1">Today's OT Perks</span>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 block mb-1">Today&apos;s OT Perks</span>
               <div className="text-2xl font-semibold font-mono text-zinc-900">₹{(totalTodayOvertimeHours * overtimeRules.ratePerHour).toLocaleString("en-IN")}</div>
               <p className="text-[11px] text-zinc-500 mt-0.5">{totalTodayOvertimeHours} extra rush hours</p>
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 block mb-1">Today's Penalties</span>
+              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400 block mb-1">Today&apos;s Penalties</span>
               <div className="text-2xl font-semibold font-mono text-zinc-900">₹{totalTodayLatePenalties.toLocaleString("en-IN")}</div>
               <p className="text-[11px] text-zinc-500 mt-0.5">Late check-in deductions</p>
             </div>
@@ -2234,7 +2234,7 @@ export default function AttendoPage() {
                 </span>
               </div>
               <p className="text-xs text-zinc-500 mt-1">
-                Day-by-day attendance register for complete staff transparency. Click any past day cell (1-15) to quickly toggle status, or click an employee's name to view their full month breakdown.
+                Day-by-day attendance register for complete staff transparency. Click any past day cell (1-15) to quickly toggle status, or click an employee&apos;s name to view their full month breakdown.
               </p>
             </div>
 

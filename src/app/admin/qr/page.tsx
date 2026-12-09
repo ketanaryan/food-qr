@@ -604,7 +604,7 @@ export default function TablesAndFloorsPage() {
                   {totalTablesCount} Active Tables across {sections.length} Floors
                 </p>
                 <p className="text-xs text-gray-400">
-                  Click 'Save Floor Plan' to apply updates across all restaurant devices.
+                  Click &apos;Save Floor Plan&apos; to apply updates across all restaurant devices.
                 </p>
               </div>
             </div>
@@ -674,7 +674,7 @@ export default function TablesAndFloorsPage() {
               <AlertCircle size={32} className="mx-auto text-amber-600 mb-2" />
               <h3 className="font-bold text-base text-[#1E1B16]">No tables found in this selection</h3>
               <p className="text-xs text-gray-500 mt-1 mb-4">
-                Add tables to this floor in the "Floor & Table Setup" tab.
+                Add tables to this floor in the &quot;Floor & Table Setup&quot; tab.
               </p>
               <button
                 onClick={() => setActiveTab("floors")}

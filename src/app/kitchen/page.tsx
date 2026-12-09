@@ -1,7 +1,7 @@
 "use client"
 import React, { useEffect, useState, useRef } from "react";
-import { supabase } from "@/lib/supabase";
 import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock } from "lucide-react";
+import { useLive } from "@/lib/useLive";
 import StationSecurityGuard, { lockCurrentStation } from "@/components/common/StationSecurityGuard";
 
 function escapeHtml(str: any): string {
@@ -196,67 +196,123 @@ export default function KitchenDashboard() {
     printWindow.document.close();
   };
 
+  const knownOrderIdsRef = React.useRef<Set<string> | null>(null);
+
+  const announceNewOrder = (newOrder: Order) => {
+    // Auto-Print KOT slip if enabled
+    if (autoPrintKOTRef.current) {
+      try {
+        printKOT(newOrder);
+      } catch (err) {
+        console.error("Auto KOT print error:", err);
+      }
+    }
+    if (audioEnabledRef.current) {
+      try {
+        let itemsArray: any[] = [];
+        try { 
+          itemsArray = typeof newOrder.items === 'string' 
+            ? JSON.parse(newOrder.items) 
+            : newOrder.items;
+        } catch(e) {}
+        
+        if (!Array.isArray(itemsArray)) itemsArray = [];
+
+        const dishCounts = itemsArray
+          .filter((i:any) => i && i.id !== 'NOTE')
+          .map((i:any) => `${i.qty || 1} ${i.name || 'Dish'}`)
+          .join(", ");
+          
+        const tableNameMatch = String(newOrder.table_number || '').match(/^(Swiggy|Zomato|Takeaway)/i);
+        const tableNameStr = tableNameMatch ? newOrder.table_number : `Table ${newOrder.table_number || ''}`;
+        
+        const textToSpeak = `New order. ${tableNameStr}. ${dishCounts}.`;
+        
+        // Clear any stuck speech safely
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis) {
+          window.speechSynthesis.cancel();
+          
+          const utterance = new SpeechSynthesisUtterance(textToSpeak);
+          utterance.volume = 1.0; // Max Volume
+          utterance.rate = 0.9; 
+          utterance.pitch = 1.2;
+          
+          const voices = window.speechSynthesis.getVoices();
+          if (voices && voices.length > 0) {
+            const femaleVoices = voices.filter(v => 
+              v.name.toLowerCase().includes('female') || 
+              v.name.includes('Zira') || 
+              v.name.includes('Samantha') || 
+              v.name.includes('Google UK English Female') || 
+              v.name.includes('Google US English') ||
+              v.name.includes('Rishi') === false
+            );
+            
+            const indianFemale = femaleVoices.find(v => v.lang.includes('en-IN') || v.lang.includes('hi-IN'));
+            
+            if (indianFemale) {
+              utterance.voice = indianFemale;
+            } else if (femaleVoices.length > 0) {
+              utterance.voice = femaleVoices[0];
+            } else {
+              const fallback = voices.find(v => v.lang.includes('en-IN') || v.lang.includes('hi-IN'));
+              if (fallback) utterance.voice = fallback;
+            }
+          }
+
+          if (audioRef.current) {
+            audioRef.current.volume = 1.0;
+            audioRef.current.play().then(() => {
+              setTimeout(() => {
+                if (window.speechSynthesis) window.speechSynthesis.speak(utterance);
+              }, 1200);
+            }).catch(() => {
+              if (window.speechSynthesis) window.speechSynthesis.speak(utterance);
+            });
+          } else {
+            window.speechSynthesis.speak(utterance);
+          }
+        } else if (audioRef.current) {
+          audioRef.current.volume = 1.0;
+          audioRef.current.play().catch(() => {});
+        }
+      } catch (err) {
+        console.error("Speech error", err);
+        if (audioRef.current) {
+          audioRef.current.volume = 1.0;
+          audioRef.current.play().catch(()=>{});
+        }
+      }
+    }
+  };
+
   const fetchOrders = async () => {
     try {
-      // 1. Fetch from Next.js internal API (backed by high-speed circuit-breaker + local store fallback)
-      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served");
+      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served", { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {
-          if (json.orders.length > 0) {
-            // Strictly deduplicate by order ID & order_number
-            const seen = new Set();
-            const uniqueOrders: Order[] = [];
-            for (const o of json.orders) {
-              const key = o.id || o.order_number;
-              if (!seen.has(key)) {
-                seen.add(key);
-                uniqueOrders.push(o);
+          const uniqueOrders: Order[] = json.orders;
+
+          // New-order detection (replaces the old realtime INSERT listener):
+          // anything unseen since the previous poll triggers KOT print + voice/chime.
+          // First poll after page load only seeds the set (no spam for existing tickets).
+          const nowIds = new Set<string>(uniqueOrders.map(o => String(o.id)));
+          if (knownOrderIdsRef.current) {
+            for (const o of [...uniqueOrders].reverse()) {
+              if (!knownOrderIdsRef.current.has(String(o.id)) && o.status === 'received') {
+                try { announceNewOrder(o); } catch (err) { console.error('announceNewOrder error', err); }
               }
             }
-            setOrders(uniqueOrders);
-            // Save client-side resilient backup so cold serverless container recycles never wipe screen
-            if (typeof window !== 'undefined') {
-              try {
-                localStorage.setItem('wb_active_orders_backup', JSON.stringify(uniqueOrders));
-              } catch {}
-            }
-            setIsOnline(true);
-            return;
-          } else {
-            // Server returned empty [] (e.g. cold Vercel serverless container restart)
-            // Check if client has active un-archived orders in local backup
-            if (typeof window !== 'undefined') {
-              try {
-                const cached = localStorage.getItem('wb_active_orders_backup');
-                if (cached) {
-                  const parsed = JSON.parse(cached);
-                  if (Array.isArray(parsed) && parsed.length > 0) {
-                    const activeCache = parsed.filter((o: Order) => 
-                      ['received', 'preparing', 'ready', 'served'].includes(o.status)
-                    );
-                    if (activeCache.length > 0) {
-                      setOrders(activeCache);
-                      // Auto re-sync back to the new serverless container
-                      fetch('/api/orders/sync', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ orders: activeCache })
-                      }).catch(() => {});
-                      setIsOnline(true);
-                      return;
-                    }
-                  }
-                }
-              } catch {}
-            }
-            setOrders([]);
-            setIsOnline(true);
-            return;
           }
+          knownOrderIdsRef.current = nowIds;
+
+          setOrders(uniqueOrders);
+          setIsOnline(true);
+          return;
         }
       }
-      setIsOnline(true);
+      // Server reachable but failed (e.g. 503): keep showing the last known orders.
     } catch (e) {
       console.error("fetchOrders error:", e);
       if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -267,6 +323,9 @@ export default function KitchenDashboard() {
     }
   };
 
+  // New orders appear instantly (server pings every screen); polling is only a safety net
+  useLive((kind) => { if (kind !== 'alerts') fetchOrders(); });
+
   useEffect(() => {
     if (typeof navigator !== 'undefined') {
       setIsOnline(navigator.onLine);
@@ -274,7 +333,7 @@ export default function KitchenDashboard() {
     fetchOrders();
 
     // 3-second high-speed polling for commercial kitchen operations
-    const interval = setInterval(fetchOrders, 3000);
+    const interval = setInterval(fetchOrders, 5000);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") fetchOrders();
     };
@@ -286,130 +345,7 @@ export default function KitchenDashboard() {
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    const channel = supabase
-      .channel("kitchen-orders")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "orders" },
-        (payload) => {
-          if (payload.eventType === "INSERT") {
-            const newOrder = payload.new as Order;
-            setOrders((prev) => {
-              if (prev.some(o => o.id === newOrder.id || (o.order_number && o.order_number === newOrder.order_number))) {
-                return prev.map(o => (o.id === newOrder.id || (o.order_number && o.order_number === newOrder.order_number)) ? newOrder : o);
-              }
-              return [newOrder, ...prev];
-            });
-
-            // Auto-Print KOT slip if enabled
-            if (autoPrintKOTRef.current) {
-              try {
-                printKOT(newOrder);
-              } catch (err) {
-                console.error("Auto KOT print error:", err);
-              }
-            }
-            if (audioEnabledRef.current) {
-              try {
-                const newOrder = payload.new as Order;
-                let itemsArray: any[] = [];
-                try { 
-                  itemsArray = typeof newOrder.items === 'string' 
-                    ? JSON.parse(newOrder.items) 
-                    : newOrder.items;
-                } catch(e) {}
-                
-                if (!Array.isArray(itemsArray)) itemsArray = [];
-
-                const dishCounts = itemsArray
-                  .filter((i:any) => i && i.id !== 'NOTE')
-                  .map((i:any) => `${i.qty || 1} ${i.name || 'Dish'}`)
-                  .join(", ");
-                  
-                const tableNameMatch = String(newOrder.table_number || '').match(/^(Swiggy|Zomato|Takeaway)/i);
-                const tableNameStr = tableNameMatch ? newOrder.table_number : `Table ${newOrder.table_number || ''}`;
-                
-                const textToSpeak = `New order. ${tableNameStr}. ${dishCounts}.`;
-                
-                // Clear any stuck speech safely
-                if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis) {
-                  window.speechSynthesis.cancel();
-                  
-                  const utterance = new SpeechSynthesisUtterance(textToSpeak);
-                  utterance.volume = 1.0; // Max Volume
-                  utterance.rate = 0.9; 
-                  utterance.pitch = 1.2;
-                  
-                  const voices = window.speechSynthesis.getVoices();
-                  if (voices && voices.length > 0) {
-                    const femaleVoices = voices.filter(v => 
-                      v.name.toLowerCase().includes('female') || 
-                      v.name.includes('Zira') || 
-                      v.name.includes('Samantha') || 
-                      v.name.includes('Google UK English Female') || 
-                      v.name.includes('Google US English') ||
-                      v.name.includes('Rishi') === false
-                    );
-                    
-                    const indianFemale = femaleVoices.find(v => v.lang.includes('en-IN') || v.lang.includes('hi-IN'));
-                    
-                    if (indianFemale) {
-                      utterance.voice = indianFemale;
-                    } else if (femaleVoices.length > 0) {
-                      utterance.voice = femaleVoices[0];
-                    } else {
-                      const fallback = voices.find(v => v.lang.includes('en-IN') || v.lang.includes('hi-IN'));
-                      if (fallback) utterance.voice = fallback;
-                    }
-                  }
-
-                  if (audioRef.current) {
-                    audioRef.current.volume = 1.0;
-                    audioRef.current.play().then(() => {
-                      setTimeout(() => {
-                        if (window.speechSynthesis) window.speechSynthesis.speak(utterance);
-                      }, 1200);
-                    }).catch(() => {
-                      if (window.speechSynthesis) window.speechSynthesis.speak(utterance);
-                    });
-                  } else {
-                    window.speechSynthesis.speak(utterance);
-                  }
-                } else if (audioRef.current) {
-                  audioRef.current.volume = 1.0;
-                  audioRef.current.play().catch(() => {});
-                }
-              } catch (err) {
-                console.error("Speech error", err);
-                if (audioRef.current) {
-                  audioRef.current.volume = 1.0;
-                  audioRef.current.play().catch(()=>{});
-                }
-              }
-            }
-          } else if (payload.eventType === "UPDATE") {
-            setOrders((prev) =>
-              prev.map((o) => (o.id === payload.new.id ? (payload.new as Order) : o))
-            );
-          } else if (payload.eventType === "DELETE") {
-            setOrders((prev) => prev.filter((o) => o.id !== payload.old.id));
-          }
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          setIsOnline(true);
-        }
-        // Only set offline if device itself actually lost internet connectivity
-        if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) {
-            setIsOnline(false);
-          }
-        }
-      });
-
     return () => {
-      supabase.removeChannel(channel);
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener('online', handleOnline);

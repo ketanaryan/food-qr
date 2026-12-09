@@ -29,6 +29,7 @@ export default function PwaInstallPrompt() {
       (window.navigator as any).standalone === true ||
       document.referrer.includes("android-app://");
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read browser display-mode on mount
     setIsStandalone(isStandaloneMode);
 
     if (isStandaloneMode) {
@@ -139,7 +140,7 @@ export default function PwaInstallPrompt() {
                   <span>at bottom</span>
                 </div>
                 <div className="text-[11px] leading-relaxed text-zinc-400 flex items-center gap-1.5">
-                  <span>2. Tap "Add to Home Screen"</span>
+                  <span>2. Tap &quot;Add to Home Screen&quot;</span>
                   <PlusSquare size={12} className="inline text-zinc-200" />
                 </div>
               </div>
@@ -153,7 +154,7 @@ export default function PwaInstallPrompt() {
               </button>
             ) : (
               <div className="flex items-center justify-between text-xs text-zinc-400">
-                <span className="text-[11px]">Tap browser menu (⋮) → "Install app"</span>
+                <span className="text-[11px]">Tap browser menu (⋮) → &quot;Install app&quot;</span>
                 <button
                   onClick={handleDismiss}
                   className="px-2.5 py-1 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-[11px] rounded-lg transition"

@@ -1,14 +1,12 @@
-import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { NextResponse, after } from 'next/server';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { verifyTableToken } from '@/lib/security';
-import { getLocalOrders, updateLocalOrder } from '@/lib/ordersStore';
-import { runWithFastTimeout } from '@/lib/supabaseBreaker';
+import { withTimeout } from '@/lib/supabaseBreaker';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
+import { broadcastPing } from '@/lib/live';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
+export const dynamic = 'force-dynamic';
 
 const ALLOWED_STATUSES = [
   'billing',
@@ -20,193 +18,162 @@ const ALLOWED_STATUSES = [
   'served',
   'archived',
   'rejected',
-  'confirmed_reservation'
+  'confirmed_reservation',
 ];
+
+const META_ITEM_IDS = new Set(['NOTE', 'SETTLEMENT_INFO', 'PAYMENT_METHOD', 'CUSTOMER_INFO', 'RESERVATION_DETAILS']);
+const GST_RATE = 0.05;
+const SERVICE_CHARGE_RATE = 0.05;
+const DB_TIMEOUT_MS = 8000;
+
+function parseItems(raw: unknown): any[] {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function foodSubtotal(items: any[]): number {
+  let total = 0;
+  for (const i of items) {
+    if (!i || META_ITEM_IDS.has(String(i.id))) continue;
+    const price = Number(i.price);
+    const qty = Number(i.qty ?? i.quantity ?? 1);
+    if (Number.isFinite(price) && Number.isFinite(qty) && price >= 0 && qty > 0) total += price * qty;
+  }
+  return total;
+}
+
+function fail(message: string, status: number) {
+  return NextResponse.json({ success: false, message }, { status });
+}
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { 
-      orderIds, 
-      status, 
-      paymentMethod, 
-      customerPhone, 
+    const {
+      orderIds,
+      status,
+      paymentMethod,
+      customerPhone,
       newTableNumber,
-      subtotal,
       discount,
-      gst,
       serviceCharge,
-      grandTotal,
       splitCash,
-      splitUpi,
       table,
-      tableToken
+      tableToken,
     } = body;
 
-    // 1. Validate orderIds
+    // 1. Validate order ids
     if (!orderIds || !Array.isArray(orderIds) || orderIds.length === 0) {
-      return NextResponse.json({ success: false, message: 'Invalid or empty order IDs' }, { status: 400 });
+      return fail('Invalid or empty order IDs', 400);
     }
+    if (orderIds.length > 100) return fail('Too many order IDs in single request', 400);
 
-    if (orderIds.length > 100) {
-      return NextResponse.json({ success: false, message: 'Too many order IDs in single request' }, { status: 400 });
-    }
+    const cleanOrderIds: number[] = Array.from(new Set(
+      orderIds.map((id: any) => parseInt(String(id), 10)).filter((id: number) => !isNaN(id) && id > 0)
+    ));
+    if (cleanOrderIds.length === 0) return fail('No valid numeric order IDs provided', 400);
 
-    // Sanitize order IDs
-    const cleanOrderIds = orderIds
-      .map(id => parseInt(String(id), 10))
-      .filter(id => !isNaN(id) && id > 0);
+    // 2. Validate status
+    if (status && !ALLOWED_STATUSES.includes(status)) return fail(`Invalid status: ${status}`, 400);
 
-    if (cleanOrderIds.length === 0) {
-      return NextResponse.json({ success: false, message: 'No valid numeric order IDs provided' }, { status: 400 });
-    }
-
-    // 2. Validate Status
-    if (status && !ALLOWED_STATUSES.includes(status)) {
-      return NextResponse.json({ success: false, message: `Invalid status: ${status}` }, { status: 400 });
-    }
-
-    // 3. Authorization Enforcement & IDOR Hardening
+    // 3. Authorization. Everything requires staff EXCEPT a guest asking for their own table's bill.
     const isAuthorizedStaff = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
     const isCustomerBillRequest = status === 'billing' && !newTableNumber && !paymentMethod;
-    // Kitchen operational status transitions (Cook -> Ready -> Serve / Reject / Archive)
-    const isKitchenStatusUpdate = ['preparing', 'ready', 'served', 'rejected', 'archived'].includes(status) && !newTableNumber && !paymentMethod;
+    if (!isAuthorizedStaff && !isCustomerBillRequest) {
+      return fail('Unauthorized: Staff credentials required to perform this action.', 403);
+    }
 
-    if (!isAuthorizedStaff && !isKitchenStatusUpdate) {
-      if (!isCustomerBillRequest) {
-        return NextResponse.json(
-          { success: false, message: 'Unauthorized: Staff credentials required to perform this action.' },
-          { status: 403 }
-        );
-      }
+    const supabase = getSupabaseAdmin();
 
-      // Customer Bill Request Security: Verify Table Token & Ownership
+    // Load the orders being touched (needed for ownership checks and server-side totals)
+    const { data: existing, error: loadError } = await withTimeout(
+      () => supabase.from('orders').select('id, table_number, status, items, total_amount').in('id', cleanOrderIds),
+      DB_TIMEOUT_MS
+    );
+    if (loadError) throw new Error(loadError.message);
+    const dbOrders = (existing || []) as any[];
+    if (dbOrders.length !== cleanOrderIds.length) return fail('One or more orders were not found.', 404);
+
+    // 3b. Guest bill request: signed table token + every order must belong to that table
+    if (!isAuthorizedStaff) {
       const cleanTable = String(table || '').trim().slice(0, 30);
-      if (!cleanTable) {
-        return NextResponse.json(
-          { success: false, message: 'Table identifier required to request bill.' },
-          { status: 400 }
-        );
-      }
-
+      if (!cleanTable) return fail('Table identifier required to request bill.', 400);
       if (!verifyTableToken(cleanTable, tableToken || null)) {
-        return NextResponse.json(
-          { success: false, message: 'Invalid or expired table session. Please scan table QR code.' },
-          { status: 403 }
-        );
+        return fail('Invalid or expired table session. Please scan table QR code.', 403);
       }
-
-      // IDOR Verification: Ensure all requested order IDs belong strictly to this customer's table
-      const dbOrders = await runWithFastTimeout(
-        async () => {
-          const { data } = await supabaseAdmin
-            .from('orders')
-            .select('id, table_number, status')
-            .in('id', cleanOrderIds);
-          return data || [];
-        },
-        () => [],
-        500
-      );
-
-      let verifiedOrders = dbOrders || [];
-      if (verifiedOrders.length < cleanOrderIds.length) {
-        const local = getLocalOrders().filter(o => cleanOrderIds.includes(o.id));
-        const combined = [...verifiedOrders];
-        for (const lo of local) {
-          if (!combined.some(c => c.id === lo.id)) combined.push(lo);
-        }
-        verifiedOrders = combined;
-      }
-
-      if (verifiedOrders.length !== cleanOrderIds.length) {
-        return NextResponse.json(
-          { success: false, message: 'Access denied: One or more orders could not be verified.' },
-          { status: 403 }
-        );
-      }
-
-      for (const ord of verifiedOrders) {
+      for (const ord of dbOrders) {
         if (String(ord.table_number) !== cleanTable) {
-          return NextResponse.json(
-            { success: false, message: 'Security Alert: Cannot request bill for orders belonging to another table.' },
-            { status: 403 }
-          );
+          return fail('Security Alert: Cannot request bill for orders belonging to another table.', 403);
         }
         if (!['received', 'pending', 'preparing', 'ready', 'served', 'billing'].includes(ord.status)) {
-          return NextResponse.json(
-            { success: false, message: 'Cannot request bill for completed or archived orders.' },
-            { status: 400 }
-          );
+          return fail('Cannot request bill for completed or archived orders.', 400);
         }
       }
     }
 
-    // 4. Handle Table Shift / Transfer (Staff Only)
+    // 4. Table shift / transfer (staff only)
     if (newTableNumber) {
       const cleanTargetTable = String(newTableNumber).trim().slice(0, 30);
-      if (!cleanTargetTable) {
-        return NextResponse.json({ success: false, message: 'Invalid target table number' }, { status: 400 });
-      }
-
-      for (const id of cleanOrderIds) {
-        updateLocalOrder(id, { table_number: cleanTargetTable });
-      }
-
-      await runWithFastTimeout(
-        async () => {
-          await supabaseAdmin
-            .from('orders')
-            .update({ table_number: cleanTargetTable })
-            .in('id', cleanOrderIds);
-        },
-        () => null,
-        500
+      if (!cleanTargetTable) return fail('Invalid target table number', 400);
+      const { error } = await withTimeout(
+        () => supabase.from('orders').update({ table_number: cleanTargetTable }).in('id', cleanOrderIds),
+        DB_TIMEOUT_MS
       );
-
+      if (error) throw new Error(error.message);
+      after(() => broadcastPing('orders'));
       return NextResponse.json({ success: true, message: `Table shifted to ${cleanTargetTable}` }, { status: 200 });
     }
 
-    // 5. Handle Status Update & Payment Recording
+    // 5. Settlement / payment (staff only: guests can only reach the plain status path above)
     const validMethods = ['UPI', 'CASH', 'SWIGGY', 'ZOMATO', 'SPLIT'];
     const cleanPaymentMethod = validMethods.includes(paymentMethod) ? paymentMethod : null;
     const cleanPhone = customerPhone ? String(customerPhone).replace(/\D/g, '').slice(-15) : null;
     const isCompleting = status === 'completed';
-    const settledAt = new Date().toISOString();
-    const billSessionId = `BILL-${Date.now().toString().slice(-6)}`;
 
     if (cleanPaymentMethod || cleanPhone || isCompleting) {
-      for (const id of cleanOrderIds) {
-        const localOrd = getLocalOrders().find(o => o.id === id);
-        let items: any[] = [];
-
-        if (localOrd?.items) {
-          try {
-            items = typeof localOrd.items === 'string' ? JSON.parse(localOrd.items) : localOrd.items;
-          } catch {
-            items = [];
-          }
-        } else {
-          const dbOrder = await runWithFastTimeout(
-            async () => {
-              const { data } = await supabaseAdmin.from('orders').select('items').eq('id', id).single();
-              return data;
-            },
-            () => null,
-            500
-          );
-          if (dbOrder?.items) {
-            try {
-              items = typeof dbOrder.items === 'string' ? JSON.parse(dbOrder.items) : dbOrder.items;
-            } catch {
-              items = [];
-            }
+      const toSettle = isCompleting ? dbOrders.filter(o => o.status !== 'completed') : dbOrders;
+      if (isCompleting && toSettle.length === 0) {
+        // Another terminal already settled these orders: succeed idempotently, never re-stamp.
+        // But a customer phone typed AFTER settlement (WhatsApp invoice prompt) must still be saved for CRM.
+        if (cleanPhone) {
+          for (const ord of dbOrders) {
+            const items = parseItems(ord.items).filter((i: any) => i && i.id !== 'CUSTOMER_INFO');
+            items.push({ id: 'CUSTOMER_INFO', phone: cleanPhone });
+            const { error } = await withTimeout(
+              () => supabase.from('orders').update({ items: JSON.stringify(items) }).eq('id', ord.id), DB_TIMEOUT_MS);
+            if (error) throw new Error(error.message);
           }
         }
-        if (!Array.isArray(items)) items = [];
+        return NextResponse.json({ success: true, message: 'Orders were already settled' }, { status: 200 });
+      }
 
-        // Clean previous metadata entries
-        items = items.filter(
+      // Totals are recomputed on the server from the stored line items. Client-sent
+      // totals are never trusted; only the discount / service-charge *choices* are used.
+      const billable = dbOrders.filter(o => o.status !== 'rejected');
+      const subtotal = Math.round(billable.reduce((sum, o) => sum + foodSubtotal(parseItems(o.items)), 0));
+      const cleanDiscount = Math.min(subtotal, Math.max(0, Math.round(Number(discount) || 0)));
+      const net = subtotal - cleanDiscount;
+      const gst = Math.round(net * GST_RATE);
+      const cleanServiceCharge = Number(serviceCharge) > 0 ? Math.round(net * SERVICE_CHARGE_RATE) : 0;
+      const grandTotal = net + gst + cleanServiceCharge;
+
+      let cleanSplitCash: number | undefined;
+      let cleanSplitUpi: number | undefined;
+      if (cleanPaymentMethod === 'SPLIT') {
+        cleanSplitCash = Math.min(grandTotal, Math.max(0, Math.round(Number(splitCash) || 0)));
+        cleanSplitUpi = grandTotal - cleanSplitCash;
+      }
+
+      const settledAt = new Date().toISOString();
+      const billSessionId = `BILL-${Date.now().toString().slice(-6)}`;
+      const finalStatus = status || 'completed';
+
+      for (const ord of toSettle) {
+        const items = parseItems(ord.items).filter(
           (i: any) => i && i.id !== 'SETTLEMENT_INFO' && i.id !== 'PAYMENT_METHOD' && i.id !== 'CUSTOMER_INFO'
         );
 
@@ -216,66 +183,41 @@ export async function POST(req: Request) {
             settled_at: settledAt,
             bill_session_id: billSessionId,
             payment_method: cleanPaymentMethod || 'CASH',
-            subtotal: typeof subtotal === 'number' ? Math.round(subtotal) : undefined,
-            discount: typeof discount === 'number' ? Math.round(discount) : undefined,
-            gst: typeof gst === 'number' ? Math.round(gst) : undefined,
-            service_charge: typeof serviceCharge === 'number' ? Math.round(serviceCharge) : undefined,
-            grand_total: typeof grandTotal === 'number' ? Math.round(grandTotal) : undefined,
-            split_cash: typeof splitCash === 'number' ? Math.round(splitCash) : undefined,
-            split_upi: typeof splitUpi === 'number' ? Math.round(splitUpi) : undefined
+            subtotal,
+            discount: cleanDiscount,
+            gst,
+            service_charge: cleanServiceCharge,
+            grand_total: grandTotal,
+            split_cash: cleanSplitCash,
+            split_upi: cleanSplitUpi,
           });
         }
+        if (cleanPaymentMethod) items.push({ id: 'PAYMENT_METHOD', method: cleanPaymentMethod });
+        if (cleanPhone) items.push({ id: 'CUSTOMER_INFO', phone: cleanPhone });
 
-        if (cleanPaymentMethod) {
-          items.push({ id: 'PAYMENT_METHOD', method: cleanPaymentMethod });
-        }
-        if (cleanPhone) {
-          items.push({ id: 'CUSTOMER_INFO', phone: cleanPhone });
-        }
-
-        updateLocalOrder(id, {
-          status: status || 'completed',
-          items: JSON.stringify(items),
-          settled_at: new Date().toISOString(),
-          payment_method: cleanPaymentMethod || 'CASH',
-          customer_phone: cleanPhone || undefined
-        });
-
-        // Sync with Supabase if online
-        await runWithFastTimeout(
-          async () => {
-            await supabaseAdmin
-              .from('orders')
-              .update({ status: status || 'completed', items: JSON.stringify(items) })
-              .eq('id', id);
-          },
-          () => null,
-          500
+        const { error } = await withTimeout(
+          () => supabase.from('orders').update({ status: finalStatus, items: JSON.stringify(items) }).eq('id', ord.id),
+          DB_TIMEOUT_MS
         );
-      }
-    } else {
-      const updatePayload: Record<string, any> = {};
-      if (status) updatePayload.status = status;
-
-      for (const id of cleanOrderIds) {
-        updateLocalOrder(id, updatePayload);
+        if (error) throw new Error(error.message);
       }
 
-      await runWithFastTimeout(
-        async () => {
-          await supabaseAdmin
-            .from('orders')
-            .update(updatePayload)
-            .in('id', cleanOrderIds);
-        },
-        () => null,
-        500
-      );
+      after(() => broadcastPing('orders'));
+      return NextResponse.json({ success: true, message: 'Orders updated securely', grandTotal }, { status: 200 });
     }
 
+    // 6. Plain status change (kitchen progress, guest bill request, reject/archive)
+    if (!status) return fail('Nothing to update.', 400);
+    const { error } = await withTimeout(
+      () => supabase.from('orders').update({ status }).in('id', cleanOrderIds),
+      DB_TIMEOUT_MS
+    );
+    if (error) throw new Error(error.message);
+
+    after(() => broadcastPing('orders'));
     return NextResponse.json({ success: true, message: 'Orders updated securely' }, { status: 200 });
   } catch (error: any) {
     console.error('Orders update API error:', error);
-    return NextResponse.json({ success: false, message: 'Server error' }, { status: 500 });
+    return fail('Could not save the change. Please try again.', 503);
   }
 }

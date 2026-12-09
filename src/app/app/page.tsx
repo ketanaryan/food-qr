@@ -17,6 +17,7 @@ export default function AppDownloadPage() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- hydration flag
     setMounted(true);
     const userAgent = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(userAgent));
@@ -143,7 +144,7 @@ export default function AppDownloadPage() {
                   <p className="text-[11px] text-zinc-400">
                     1. Open this page in Safari browser. <br />
                     2. Tap the <strong>Share</strong> button (box with arrow ↑) at the bottom. <br />
-                    3. Tap <strong>"Add to Home Screen"</strong> (⊞).
+                    3. Tap <strong>&quot;Add to Home Screen&quot;</strong> (⊞).
                   </p>
                 </div>
               ) : (

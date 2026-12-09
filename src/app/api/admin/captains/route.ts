@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+import { readState, updateState } from '@/lib/appState';
+import { isStaffAuthorized } from '@/lib/staffAuth';
+import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
 const DEFAULT_CAPTAINS = [
   "Rahul (Lead Captain)",
@@ -10,55 +10,16 @@ const DEFAULT_CAPTAINS = [
   "Suresh (Captain)"
 ];
 
-let memoryCaptains = [...DEFAULT_CAPTAINS];
-const staticFilePath = path.join(process.cwd(), 'data', 'captains.json');
-const writableFilePath = (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ? path.join(os.tmpdir(), 'captains.json')
-  : staticFilePath;
-
-function readCaptains(): string[] {
-  try {
-    if (fs.existsSync(writableFilePath)) {
-      const content = fs.readFileSync(writableFilePath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        memoryCaptains = parsed;
-        return parsed;
-      }
-    }
-    if (fs.existsSync(staticFilePath)) {
-      const content = fs.readFileSync(staticFilePath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        memoryCaptains = parsed;
-        return parsed;
-      }
-    }
-  } catch {
-    // Fallback to memory
-  }
-  return memoryCaptains;
-}
-
-function saveCaptains(captains: string[]) {
-  memoryCaptains = captains;
-  try {
-    const dir = path.dirname(writableFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(writableFilePath, JSON.stringify(captains, null, 2), 'utf-8');
-  } catch {
-    // In serverless environments, file write might fail, memory will retain
-  }
-}
-
-import { isStaffAuthorized } from '@/lib/staffAuth';
-import { isOwnerAuthorized } from '@/lib/ownerAuth';
+const KEY = 'captains';
 
 export async function GET() {
-  const captains = readCaptains();
-  return NextResponse.json({ success: true, captains });
+  try {
+    const row = await readState<{ list: string[] }>(KEY);
+    const list = row && Array.isArray(row.value.list) && row.value.list.length > 0 ? row.value.list : DEFAULT_CAPTAINS;
+    return NextResponse.json({ success: true, captains: list });
+  } catch {
+    return NextResponse.json({ success: true, captains: DEFAULT_CAPTAINS });
+  }
 }
 
 export async function POST(req: Request) {
@@ -81,7 +42,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, message: 'At least 1 valid captain required' }, { status: 400 });
     }
 
-    saveCaptains(cleanCaptains);
+    await updateState<{ list: string[] }, void>(KEY, () => ({ list: [] }), (v) => { v.list = cleanCaptains; });
     return NextResponse.json({ success: true, captains: cleanCaptains });
   } catch (e: any) {
     return NextResponse.json({ success: false, message: e.message }, { status: 500 });

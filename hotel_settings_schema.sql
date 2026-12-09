@@ -6,9 +6,6 @@ CREATE TABLE IF NOT EXISTS public.hotel_settings (
 );
 
 -- Allow backend and owner portal to read and update settings
-ALTER TABLE public.hotel_settings DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hotel_settings ENABLE ROW LEVEL SECURITY;
 
--- Insert initial default owner credentials
-INSERT INTO public.hotel_settings (key, value)
-VALUES ('owner_auth', '{"email": "owner@hotelwhitebliss.com", "password": "WhiteBliss@2026"}'::jsonb)
-ON CONFLICT (key) DO NOTHING;
+-- (No default owner credentials are inserted: the owner logs in with OWNER_EMAIL / OWNER_PASSWORD from the server env.)

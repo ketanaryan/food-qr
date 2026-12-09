@@ -1,54 +1,16 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+import { readState, updateState } from '@/lib/appState';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { consolidateOrders, ConsolidatedBill } from '@/lib/orderConsolidation';
-import { getLocalOrders } from '@/lib/ordersStore';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabase = createClient(supabaseUrl, supabaseKey);
 
-const staticDataFilePath = path.join(process.cwd(), 'data', 'day-close-reports.json');
-const writableDataFilePath = (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ? path.join(os.tmpdir(), 'day-close-reports.json')
-  : staticDataFilePath;
-let memoryReports: DayCloseReport[] = [];
+const REPORTS_KEY = 'day_close_reports';
 
-function readLocalReports(): DayCloseReport[] {
-  try {
-    if (fs.existsSync(writableDataFilePath)) {
-      const content = fs.readFileSync(writableDataFilePath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        memoryReports = parsed;
-        return parsed;
-      }
-    }
-    if (fs.existsSync(staticDataFilePath)) {
-      const content = fs.readFileSync(staticDataFilePath, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        memoryReports = parsed;
-        return parsed;
-      }
-    }
-  } catch {}
-  return memoryReports;
-}
-
-function saveLocalReports(reports: DayCloseReport[]) {
-  memoryReports = reports;
-  try {
-    const dir = path.dirname(writableDataFilePath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(writableDataFilePath, JSON.stringify(reports, null, 2), 'utf-8');
-  } catch {}
+async function loadReports(): Promise<DayCloseReport[]> {
+  const row = await readState<{ list: DayCloseReport[] }>(REPORTS_KEY);
+  return row && Array.isArray(row.value.list) ? row.value.list : [];
 }
 
 export interface DayCloseReport {
@@ -107,7 +69,7 @@ export async function GET(req: Request) {
     // Fetch window with buffer for orders placed right before midnight
     const fetchStart = new Date(startObj.getTime() - 24 * 60 * 60 * 1000);
 
-    const { data: rawOrders, error: ordersError } = await supabase
+    const { data: rawOrders, error: ordersError } = await getSupabaseAdmin()
       .from('orders')
       .select('*')
       .in('status', ['completed', 'billing'])
@@ -115,13 +77,12 @@ export async function GET(req: Request) {
       .lte('created_at', endObj.toISOString())
       .order('created_at', { ascending: false });
 
-    const combinedRawOrders = [...(rawOrders || [])];
-    const localRaw = getLocalOrders().filter(o => ['completed', 'billing'].includes(o.status));
-    for (const lo of localRaw) {
-      if (!combinedRawOrders.some(c => c.id === lo.id)) {
-        combinedRawOrders.push(lo as any);
-      }
+    if (ordersError) {
+      // Never produce a Z-report from incomplete data
+      console.error('day-close orders fetch failed:', ordersError);
+      return NextResponse.json({ success: false, message: 'Could not load orders from the database. Try again.' }, { status: 503 });
     }
+    const combinedRawOrders = [...(rawOrders || [])];
 
     const consolidatedBills = consolidateOrders(combinedRawOrders);
 
@@ -160,22 +121,7 @@ export async function GET(req: Request) {
     });
 
     // Check existing stored reports
-    let allReports: DayCloseReport[] = [];
-    try {
-      const { data: settingsData } = await supabase
-        .from('hotel_settings')
-        .select('value')
-        .eq('key', 'day_close_reports')
-        .maybeSingle();
-
-      if (Array.isArray(settingsData?.value)) {
-        allReports = settingsData.value;
-      }
-    } catch {}
-
-    if (allReports.length === 0) {
-      allReports = readLocalReports();
-    }
+    const allReports = await loadReports();
 
     const closedReport = allReports.find(r => r.date === dateParam) || null;
 
@@ -268,51 +214,13 @@ export async function POST(req: Request) {
       notes: String(notes || '').trim()
     };
 
-    // Read current reports array from Supabase or local storage
-    let reports: DayCloseReport[] = [];
-    try {
-      const { data: settingsData } = await supabase
-        .from('hotel_settings')
-        .select('value')
-        .eq('key', 'day_close_reports')
-        .maybeSingle();
-
-      if (Array.isArray(settingsData?.value)) {
-        reports = settingsData.value;
-      }
-    } catch {}
-
-    if (reports.length === 0) {
-      reports = readLocalReports();
-    }
-    
-    // Replace if report for this date exists, otherwise prepend
-    const existingIndex = reports.findIndex(r => r.date === reportDate);
-    if (existingIndex >= 0) {
-      reports[existingIndex] = newReport;
-    } else {
-      reports.unshift(newReport);
-    }
-
-    // Always persist to local file and memory
-    saveLocalReports(reports);
-
-    // Try persisting to Supabase hotel_settings (graceful fallback if service role key not yet provided)
-    try {
-      const { error: upsertError } = await supabase
-        .from('hotel_settings')
-        .upsert({
-          key: 'day_close_reports',
-          value: reports,
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'key' });
-
-      if (upsertError) {
-        console.warn('Supabase day_close_reports upsert note:', upsertError.message);
-      }
-    } catch (upsertErr: any) {
-      console.warn('Supabase day_close_reports upsert exception:', upsertErr.message);
-    }
+    // Persist atomically (compare-and-swap). A Z-report is a financial record: if this fails we say so.
+    await updateState<{ list: DayCloseReport[] }, void>(REPORTS_KEY, () => ({ list: [] }), (v) => {
+      if (!Array.isArray(v.list)) v.list = [];
+      const existingIndex = v.list.findIndex(r => r.date === reportDate);
+      if (existingIndex >= 0) v.list[existingIndex] = newReport;
+      else v.list.unshift(newReport);
+    });
 
     return NextResponse.json({
       success: true,

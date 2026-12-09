@@ -1,18 +1,53 @@
 // Staff Authentication Utilities (Edge Runtime Native - Web Crypto API, Zero Node:crypto dependencies)
+// No hardcoded credentials or PINs: everything comes from environment variables and fails closed.
 import { isOwnerAuthorized, computeHmacSha256, timingSafeEqualStr } from '@/lib/ownerAuth';
-
-const SECRET_KEY = process.env.TABLE_SECRET_KEY || 'white-bliss-secure-key-2026';
+import { getTableSecret } from '@/lib/env';
 
 export function getExpectedCredentials() {
-  const user = process.env.ADMIN_USERNAME || 'admin';
-  const pwd = process.env.ADMIN_PASSWORD || 'aryan123';
+  const user = (process.env.ADMIN_USERNAME || '').trim();
+  const pwd = (process.env.ADMIN_PASSWORD || '').trim();
   return { user, pwd };
 }
 
-export async function getStaffSessionToken(): Promise<string> {
+/** Optional short staff PIN (set STAFF_PIN in env). Never has a default. */
+export function getStaffPin(): string {
+  return (process.env.STAFF_PIN || '').trim();
+}
+
+export const STAFF_SESSION_SECONDS = 30 * 24 * 60 * 60; // 30 days, renewed on every station visit
+
+// Staff session token: wbs4.<expiryEpochSeconds>.<hmac(user, password, expiry)>.
+// Expires by itself and stops working if ADMIN_PASSWORD / the signing secret changes.
+export async function getStaffSessionToken(ttlSeconds: number = STAFF_SESSION_SECONDS): Promise<string> {
   const { user, pwd } = getExpectedCredentials();
-  const sig = await computeHmacSha256(`wb_staff_v3:${user}:${pwd}`, SECRET_KEY);
-  return `wb_staff_${sig}`;
+  if (!user || !pwd) throw new Error('ADMIN_USERNAME / ADMIN_PASSWORD are not configured');
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const sig = await computeHmacSha256(`wb_staff_v4:${user}:${pwd}:${exp}`, getTableSecret());
+  return `wbs4.${exp}.${sig}`;
+}
+
+async function verifyStaffToken(token: string): Promise<boolean> {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'wbs4') return false;
+  const exp = parseInt(parts[1], 10);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const { user, pwd } = getExpectedCredentials();
+  if (!user || !pwd) return false;
+  const expected = await computeHmacSha256(`wb_staff_v4:${user}:${pwd}:${exp}`, getTableSecret());
+  return timingSafeEqualStr(parts[2], expected);
+}
+
+/** Validates a staff passcode typed on the login screen (constant-time). */
+export function isValidStaffPasscode(input: string, extraAllowed: string[] = []): boolean {
+  const candidate = String(input || '').trim();
+  if (!candidate) return false;
+  const { pwd } = getExpectedCredentials();
+  const allowed = [pwd, getStaffPin(), ...extraAllowed].filter(Boolean);
+  let ok = false;
+  for (const a of allowed) {
+    if (timingSafeEqualStr(candidate, a)) ok = true;
+  }
+  return ok;
 }
 
 export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
@@ -23,6 +58,7 @@ export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
     }
 
     const { user: expectedUser, pwd: expectedPwd } = getExpectedCredentials();
+    if (!expectedUser || !expectedPwd) return false; // not configured => nobody is staff
 
     // 1. Check Authorization Header (Basic Auth: "Basic <base64>")
     let authHeader = '';
@@ -36,25 +72,28 @@ export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
       const b64 = authHeader.split(' ')[1];
       if (b64) {
         const decoded = typeof atob === 'function' ? atob(b64) : Buffer.from(b64, 'base64').toString('utf8');
-        const [u, p] = decoded.split(':');
-        if (u === expectedUser && p === expectedPwd) {
+        const idx = decoded.indexOf(':');
+        const u = idx >= 0 ? decoded.slice(0, idx) : decoded;
+        const p = idx >= 0 ? decoded.slice(idx + 1) : '';
+        if (timingSafeEqualStr(u, expectedUser) && timingSafeEqualStr(p, expectedPwd)) {
           return true;
         }
       }
     }
 
-    // 1.1 Check Custom Staff PIN Header (x-staff-pin: '1234' or staff password)
-    let pinHeader = '';
-    if (typeof req.headers?.get === 'function') {
-      pinHeader = req.headers.get('x-staff-pin') || '';
-    } else if (req.headers?.['x-staff-pin']) {
-      pinHeader = req.headers['x-staff-pin'];
+    // 1.1 Optional staff PIN header (only if STAFF_PIN is configured)
+    const staffPin = getStaffPin();
+    if (staffPin) {
+      let pinHeader = '';
+      if (typeof req.headers?.get === 'function') {
+        pinHeader = req.headers.get('x-staff-pin') || '';
+      } else if (req.headers?.['x-staff-pin']) {
+        pinHeader = req.headers['x-staff-pin'];
+      }
+      if (pinHeader && timingSafeEqualStr(pinHeader, staffPin)) {
+        return true;
+      }
     }
-    if (pinHeader && (pinHeader === '1234' || pinHeader === expectedPwd || pinHeader === 'aryan123')) {
-      return true;
-    }
-
-    const expectedToken = await getStaffSessionToken();
 
     // 2. Check Custom Staff Token Header
     let customToken = '';
@@ -64,7 +103,7 @@ export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
       customToken = req.headers['x-staff-token'];
     }
 
-    if (customToken && timingSafeEqualStr(customToken, expectedToken)) {
+    if (customToken && (await verifyStaffToken(customToken))) {
       return true;
     }
 
@@ -86,7 +125,7 @@ export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
       }
     }
 
-    if (cookieVal && timingSafeEqualStr(cookieVal, expectedToken)) {
+    if (cookieVal && (await verifyStaffToken(cookieVal))) {
       return true;
     }
 

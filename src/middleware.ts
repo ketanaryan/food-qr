@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { isStaffAuthorized, getStaffSessionToken } from '@/lib/staffAuth';
+import { isStaffAuthorized, getStaffSessionToken, STAFF_SESSION_SECONDS } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
 export async function middleware(req: NextRequest) {
@@ -80,7 +80,7 @@ export async function middleware(req: NextRequest) {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production' && !req.nextUrl.hostname.includes('localhost') && !req.nextUrl.hostname.includes('127.0.0.1'),
         sameSite: 'lax',
-        maxAge: 60 * 60 * 24 * 365, // 1 year persistence for staff APKs
+        maxAge: STAFF_SESSION_SECONDS, // 30 days, renewed on every visit
         path: '/'
       });
       return applySecurityHeaders(response);

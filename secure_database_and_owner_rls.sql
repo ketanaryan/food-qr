@@ -39,10 +39,9 @@ TO service_role
 USING (true) 
 WITH CHECK (true);
 
--- Insert default owner credentials safely if not exists
-INSERT INTO public.hotel_settings (key, value)
-VALUES ('owner_auth', '{"email": "owner@hotelwhitebliss.com", "password": "WhiteBliss@2026"}'::jsonb)
-ON CONFLICT (key) DO NOTHING;
+-- SECURITY: no default owner row is inserted. The owner logs in with OWNER_EMAIL / OWNER_PASSWORD
+-- from the server environment. If an older version of this script already inserted the default row, remove it:
+DELETE FROM public.hotel_settings WHERE key = 'owner_auth' AND value->>'password' = 'WhiteBliss@2026';
 
 -- ----------------------------------------------------------------------------
 -- 2. HARDEN ORDERS TABLE (orders)
@@ -64,16 +63,14 @@ TO service_role
 USING (true) 
 WITH CHECK (true);
 
--- Restrict anonymous reads: Anonymous clients can ONLY observe active dining orders
--- Completed historical sales & CRM data cannot be harvested by anonymous scrapers
-CREATE POLICY "Active Orders Public Read" 
-ON public.orders 
-FOR SELECT 
-TO anon 
-USING (status IN ('received', 'pending', 'preparing', 'ready', 'served', 'billing'));
+-- NO anonymous access to orders at all. The browser never talks to this table directly:
+-- every read/write goes through the Next.js API (service role), which enforces staff auth /
+-- signed table tokens. (Orders contain customer phone numbers and payment data.)
+REVOKE ALL ON public.orders FROM anon, authenticated;
 
--- Prevent anonymous writes (all order placement/updates MUST pass through Next.js API)
-REVOKE INSERT, UPDATE, DELETE ON public.orders FROM anon;
+-- Indexes for the polling queries (kitchen / POS / captain / guest tracking)
+CREATE INDEX IF NOT EXISTS orders_status_created_idx ON public.orders (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_table_created_idx ON public.orders (table_number, created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 3. HARDEN MENU TABLE (menu)
@@ -99,6 +96,43 @@ USING (true)
 WITH CHECK (true);
 
 REVOKE INSERT, UPDATE, DELETE ON public.menu FROM anon, authenticated;
+
+-- Storage: image uploads go through /api/admin/upload-image (service role). In Supabase Dashboard ->
+-- Storage -> menu-images -> Policies, make sure there is NO anon INSERT/UPDATE/DELETE policy (public read only).
 GRANT ALL ON public.menu TO service_role;
 
 -- Hardening Complete!
+
+
+-- ----------------------------------------------------------------------------
+-- 4. APP STATE (inventory, captains, table layout, Z-reports, login lockouts, waiter calls)
+-- ----------------------------------------------------------------------------
+-- Everything that used to live in local files now lives here, so it survives Vercel
+-- deployments / cold starts and is shared by every serverless instance.
+CREATE TABLE IF NOT EXISTS public.app_state (
+  key        TEXT PRIMARY KEY,
+  value      JSONB NOT NULL,
+  version    BIGINT NOT NULL DEFAULT 1,      -- optimistic concurrency (compare-and-swap)
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+ALTER TABLE public.app_state ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.app_state FROM anon, authenticated;
+GRANT ALL ON public.app_state TO service_role;
+DROP POLICY IF EXISTS "Service Role Only" ON public.app_state;
+CREATE POLICY "Service Role Only" ON public.app_state FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+-- Carry over Z-reports already saved by older versions
+INSERT INTO public.app_state (key, value)
+SELECT 'day_close_reports', jsonb_build_object('list', value)
+FROM public.hotel_settings
+WHERE key = 'day_close_reports' AND jsonb_typeof(value) = 'array'
+ON CONFLICT (key) DO NOTHING;
+
+-- ----------------------------------------------------------------------------
+-- 5. ORDERS: duplicate-submit protection
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS client_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_client_key_uniq ON public.orders (client_key) WHERE client_key IS NOT NULL;
+
+-- Realtime: the app uses Realtime *Broadcast* (no table access needed). Leave Realtime enabled
+-- and "Allow public access" on in Supabase -> Realtime -> Settings.

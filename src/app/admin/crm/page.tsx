@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
 import { Users, Phone, Calendar, Download, Search, Sparkles } from "lucide-react";
 import toast from "react-hot-toast";
 import { consolidateOrders } from "@/lib/orderConsolidation";
@@ -31,12 +30,10 @@ export default function GuestCRMPage() {
     setLoading(true);
     try {
       // Fetch all orders
-      const { data: orders, error } = await supabase
-        .from("orders")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
+      const ordersRes = await fetch("/api/orders?limit=5000", { cache: "no-store" });
+      const ordersJson = ordersRes.ok ? await ordersRes.json() : null;
+      if (!ordersJson?.success) throw new Error("Failed to load orders");
+      const orders: any[] = ordersJson.orders;
 
       const customerMap = new Map<string, {
         phone: string;

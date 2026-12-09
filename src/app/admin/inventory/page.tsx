@@ -2403,7 +2403,7 @@ export default function InventoryDashboard() {
                     Internal Transfer Slips
                   </span>
                   <div className="flex items-center gap-1 text-[11px] text-slate-500 font-mono">
-                    <span>Today's Log</span>
+                    <span>Today&apos;s Log</span>
                   </div>
                 </div>
                 <table className="w-full text-left text-xs">

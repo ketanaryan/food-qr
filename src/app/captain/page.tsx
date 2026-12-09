@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { supabase } from "@/lib/supabase";
+import { useLive } from "@/lib/useLive";
 import { 
   Users, Search, Plus, Minus, ArrowLeft, Send, Receipt, 
   RotateCcw, Sparkles, AlertCircle, CheckCircle2, Clock, 
@@ -107,93 +107,70 @@ export default function CaptainPortal() {
     // 3-second resilient polling so orders and table statuses update automatically
     const pollInterval = setInterval(() => {
       fetchOrders();
-    }, 3000);
-
-    const channel = supabase
-      .channel("captain-orders")
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, () => {
-        fetchOrders();
-      })
-      .subscribe();
-
-    const alertChannel = supabase
-      .channel("cashier-alerts")
-      .on("broadcast", { event: "waiter_called" }, (payload) => {
-        const tableNum = String(payload.payload?.table || '');
-        if (tableNum) {
-          setCallingTables(prev => prev.includes(tableNum) ? prev : [...prev, tableNum]);
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            try { navigator.vibrate([150, 80, 150]); } catch(e) {}
-          }
-          toast(`Table ${tableNum} requested a Captain!`, {
-            icon: '🙋‍♂️',
-            duration: 6000,
-            style: { background: '#1E1B16', color: '#fff', fontWeight: 'bold' }
-          });
-        }
-      })
-      .subscribe();
+    }, 5000);
+    fetchCalls();
+    const callsInterval = setInterval(fetchCalls, 8000);
 
     return () => {
       clearInterval(pollInterval);
-      supabase.removeChannel(channel);
-      supabase.removeChannel(alertChannel);
+      clearInterval(callsInterval);
     };
   }, []);
 
   const fetchOrders = async () => {
     try {
-      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing");
+      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing", { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {
-          if (json.orders.length > 0) {
-            setOrders(json.orders);
-            if (typeof window !== 'undefined') {
-              try { localStorage.setItem('wb_captain_active_backup', JSON.stringify(json.orders)); } catch {}
-            }
-            setLoading(false);
-            return;
-          } else {
-            if (typeof window !== 'undefined') {
-              try {
-                const cached = localStorage.getItem('wb_captain_active_backup');
-                if (cached) {
-                  const parsed = JSON.parse(cached);
-                  if (Array.isArray(parsed) && parsed.length > 0) {
-                    setOrders(parsed);
-                    fetch('/api/orders/sync', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ orders: parsed })
-                    }).catch(() => {});
-                    setLoading(false);
-                    return;
-                  }
-                }
-              } catch {}
-            }
-            setOrders([]);
-            setLoading(false);
-            return;
-          }
+          setOrders(json.orders);
         }
       }
-    } catch {}
-
-    try {
-      const { data } = await supabase
-        .from("orders")
-        .select("*")
-        .neq("status", "archived")
-        .neq("status", "completed")
-        .neq("status", "rejected")
-        .order("created_at", { ascending: false });
-
-      if (data) setOrders(data);
+      // On failure keep the last known orders on screen; the next poll retries.
     } catch {}
     setLoading(false);
   };
+
+  const knownCallsRef = React.useRef<Set<string> | null>(null);
+
+  const fetchCalls = async () => {
+    try {
+      const res = await fetch("/api/admin/waiter-calls", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (!json.success || !Array.isArray(json.calls)) return;
+      const tables: string[] = json.calls.map((c: any) => String(c.table));
+      if (knownCallsRef.current) {
+        for (const t of tables) {
+          if (!knownCallsRef.current.has(t)) {
+            if (typeof navigator !== 'undefined' && navigator.vibrate) {
+              try { navigator.vibrate([150, 80, 150]); } catch (e) {}
+            }
+            toast(`Table ${t} requested a Captain!`, {
+              icon: '🙋‍♂️',
+              duration: 6000,
+              style: { background: '#1E1B16', color: '#fff', fontWeight: 'bold' }
+            });
+          }
+        }
+      }
+      knownCallsRef.current = new Set(tables);
+      setCallingTables(tables);
+    } catch {}
+  };
+
+  const dismissCall = (table: string) => {
+    setCallingTables(prev => prev.filter(x => x !== table));
+    knownCallsRef.current?.delete(table);
+    fetch("/api/admin/waiter-calls", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ table }),
+    }).catch(() => {});
+  };
+
+  // Instant refresh when the server announces a change (polling stays as a safety net)
+  useLive((kind) => { if (kind === 'alerts') fetchCalls(); else fetchOrders(); });
 
   const fetchMenu = async () => {
     try {
@@ -695,7 +672,7 @@ export default function CaptainPortal() {
                   <button
                     key={t}
                     onClick={() => {
-                      setCallingTables(prev => prev.filter(x => x !== t));
+                      dismissCall(t);
                       toast.success(`Attending Table ${t}!`, { icon: '🏃‍♂️' });
                     }}
                     className="bg-amber-950 hover:bg-black text-amber-100 px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 shadow-2xs"
@@ -723,7 +700,7 @@ export default function CaptainPortal() {
                     setCart({});
                     setCookingNotes("");
                     if (isCalling) {
-                      setCallingTables(prev => prev.filter(x => x !== t.tableNumber));
+                      dismissCall(t.tableNumber);
                     }
                   }}
                   className={`p-4 rounded-2xl border text-left flex flex-col justify-between transition-all active:scale-95 shadow-sm min-h-[110px] ${

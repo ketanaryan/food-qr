@@ -1,62 +1,34 @@
-// src/lib/supabaseBreaker.ts
-// Resilient Circuit Breaker & High-Speed Timeout Runner for Supabase
+// Timeout helpers for Supabase calls.
+//
+// withTimeout()        -> strict: rejects on timeout/failure. Use for anything that writes
+//                         money/orders. Callers must surface the error (HTTP 503) so staff retry,
+//                         instead of silently saving data somewhere the kitchen never sees it.
+// runWithFastTimeout() -> lenient: returns fallback on timeout/failure. READ-ONLY data only
+//                         (e.g. the public menu), never for orders.
 
-let isHealthy = false;
-let lastCheckTime = 0;
-const HEALTH_CHECK_INTERVAL_MS = 60000; // 60-second cooldown before testing Supabase again
-
-export function isSupabaseHealthy(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-  if (!url || url.includes('placeholder')) {
-    return false;
+export async function withTimeout<T>(operation: () => PromiseLike<T>, timeoutMs: number = 8000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      Promise.resolve(operation()),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Database request timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const now = Date.now();
-  // If marked unhealthy and cooldown has not elapsed, skip Supabase immediately
-  if (!isHealthy && (now - lastCheckTime < HEALTH_CHECK_INTERVAL_MS)) {
-    return false;
-  }
-  return true;
-}
-
-export function markSupabaseUnhealthy(err?: any) {
-  isHealthy = false;
-  lastCheckTime = Date.now();
-  if (err) {
-    console.warn(`[SupabaseBreaker] Tripped circuit breaker: ${err?.message || err}. Serving from high-speed local store.`);
-  }
-}
-
-export function markSupabaseHealthy() {
-  isHealthy = true;
-  lastCheckTime = Date.now();
 }
 
 export async function runWithFastTimeout<T>(
-  operation: () => Promise<T>,
+  operation: () => PromiseLike<T>,
   fallback: () => T | Promise<T>,
-  timeoutMs: number = 800
+  timeoutMs: number = 5000
 ): Promise<T> {
-  if (!isSupabaseHealthy()) {
-    return fallback();
-  }
-
-  let timer: NodeJS.Timeout | null = null;
   try {
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Supabase query timeout')), timeoutMs);
-    });
-
-    const result = await Promise.race([
-      operation(),
-      timeoutPromise
-    ]);
-
-    markSupabaseHealthy();
-    return result;
+    return await withTimeout(operation, timeoutMs);
   } catch (err: any) {
-    markSupabaseUnhealthy(err);
+    console.warn(`[supabase] read failed, using fallback: ${err?.message || err}`);
     return fallback();
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }

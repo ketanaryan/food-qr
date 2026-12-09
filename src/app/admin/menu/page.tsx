@@ -59,24 +59,18 @@ export default function MenuBuilder() {
     const file = e.target.files[0];
     
     setUploading(true);
-    const fileExt = file.name.split('.').pop();
-    const fileName = `${uuidv4()}.${fileExt}`;
-
-    const { data, error } = await supabase.storage
-      .from('menu-images')
-      .upload(fileName, file);
-
-    if (error) {
-      toast.error("Image upload failed");
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/admin/upload-image', { method: 'POST', body: fd });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || 'Upload failed');
+      setFormData({ ...formData, image_url: json.publicUrl });
+    } catch (err: any) {
+      toast.error(err?.message || "Image upload failed");
       setUploading(false);
       return;
     }
-
-    const { data: { publicUrl } } = supabase.storage
-      .from('menu-images')
-      .getPublicUrl(fileName);
-
-    setFormData({ ...formData, image_url: publicUrl });
     setUploading(false);
     toast.success("Image uploaded!");
   };

@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
 
   // 1. Rate Limiting Check
-  const rateLimitStatus = checkRateLimit(ip);
+  const rateLimitStatus = await checkRateLimit(ip);
   if (!rateLimitStatus.allowed) {
     const minutesLeft = Math.ceil((rateLimitStatus.retryAfterSeconds || 60) / 60);
     return NextResponse.json(
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
     const isValid = await verifyOwnerCredentialsAsync(email, password);
 
     if (!isValid) {
-      const failure = recordFailedAttempt(ip);
+      const failure = await recordFailedAttempt(ip);
       if (failure.locked) {
         return NextResponse.json(
           { error: 'Security Lockout: 5 failed attempts reached. Portal locked for 15 minutes.' },
@@ -71,10 +71,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Login Succeeded: Reset attempts
-    resetLoginAttempts(ip);
+    await resetLoginAttempts(ip);
 
-    const token = await createOwnerToken(email);
-    const staffToken = await getStaffSessionToken();
+    // 30 days if rememberMe, otherwise 12 hours
+    const maxAgeSeconds = rememberMe ? 30 * 24 * 60 * 60 : 12 * 60 * 60;
+    const token = await createOwnerToken(email, maxAgeSeconds);
+    const staffToken = await getStaffSessionToken(maxAgeSeconds);
     const response = NextResponse.json({
       success: true,
       message: 'Owner authentication successful.',
@@ -82,9 +84,6 @@ export async function POST(req: NextRequest) {
     });
 
     const isSecure = process.env.NODE_ENV === 'production' && !req.url.includes('localhost') && !req.url.includes('127.0.0.1');
-    // 30 days if rememberMe, otherwise 12 hours
-    const maxAgeSeconds = rememberMe ? 30 * 24 * 60 * 60 : 12 * 60 * 60;
-
     // Set HttpOnly owner session cookie
     response.cookies.set('owner_session', token, {
       httpOnly: true,

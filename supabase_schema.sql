@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.orders (
 -- 2. Enable Realtime for the Kitchen & Customer Dashboard
 ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
 
--- 3. Disable Row Level Security (RLS) temporarily for MVP testing 
+-- 3. Row Level Security (never leave it disabled in production)
 -- (In production, you should enable this and write strict policies)
-ALTER TABLE public.orders DISABLE ROW LEVEL SECURITY;
+-- Row Level Security is ENABLED; run secure_database_and_owner_rls.sql for the production policies.
+ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;

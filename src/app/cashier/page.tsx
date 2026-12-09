@@ -1,6 +1,6 @@
 "use client"
 import React, { useEffect, useState } from "react"
-import { supabase } from "@/lib/supabase"
+import { useLive } from "@/lib/useLive";
 import { Receipt, CheckCircle, CreditCard, Clock, LayoutGrid, Search, X, Moon, AlertTriangle, CheckCircle2, ShieldAlert, Printer, Calculator } from "lucide-react"
 import toast from "react-hot-toast"
 import NavBar from "@/components/common/NavBar"
@@ -24,6 +24,7 @@ export default function CashierDashboard() {
   const [activeTab, setActiveTab] = useState<'bills' | 'map'>('bills')
   const [audioEnabled, setAudioEnabled] = useState(false); // Must be false for mobile security policy
   const audioEnabledRef = React.useRef(false);
+  const billingSeenRef = React.useRef<Set<string> | null>(null);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   
   // WhatsApp & Settlement Modal State
@@ -54,15 +55,60 @@ export default function CashierDashboard() {
   }, [audioEnabled]);
 
   const fetchOrders = async () => {
-    const { data } = await supabase
-      .from('orders')
-      .select('*')
-      .neq('status', 'archived')
-      .neq('status', 'completed')
-      .neq('status', 'rejected')
-      .order('created_at', { ascending: false });
-    if (data) setOrders(data);
+    try {
+      const r = await fetch('/api/orders?exclude=archived,completed,rejected', { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      if (j?.success && Array.isArray(j.orders)) {
+        // Chime when a table newly enters the "billing" state
+        const billingNow = new Set<string>(j.orders.filter((o: any) => o.status === 'billing').map((o: any) => String(o.id)));
+        if (billingSeenRef.current) {
+          for (const o of j.orders) {
+            if (o.status === 'billing' && !billingSeenRef.current.has(String(o.id))) {
+              if (audioEnabledRef.current && audioRef.current) {
+                audioRef.current.play().catch(()=>console.log("Audio play failed"));
+              }
+              toast.error(`Table ${o.table_number} requested the bill!`, {
+                duration: 6000,
+                icon: '🔔',
+                style: { background: '#ef4444', color: '#fff', fontWeight: 'bold' }
+              });
+              break;
+            }
+          }
+        }
+        billingSeenRef.current = billingNow;
+        setOrders(j.orders);
+      }
+    } catch {}
   };
+
+  const knownCallsRef = React.useRef<Set<string> | null>(null);
+
+  const fetchCalls = async () => {
+    try {
+      const r = await fetch('/api/admin/waiter-calls', { cache: 'no-store' });
+      const j = r.ok ? await r.json() : null;
+      if (!j?.success || !Array.isArray(j.calls)) return;
+      const tables: string[] = j.calls.map((c: any) => String(c.table));
+      if (knownCallsRef.current) {
+        for (const t of tables) {
+          if (!knownCallsRef.current.has(t)) {
+            if (audioEnabledRef.current && audioRef.current) {
+              audioRef.current.play().catch(()=>console.log("Audio play failed"));
+            }
+            toast.success(`Table ${t} is calling a Waiter!`, {
+              duration: 8000,
+              icon: '🙋‍♂️',
+              style: { background: '#3b82f6', color: '#fff', fontWeight: 'bold' }
+            });
+          }
+        }
+      }
+      knownCallsRef.current = new Set(tables);
+    } catch {}
+  };
+
+  useLive((kind) => { if (kind === 'alerts') fetchCalls(); else fetchOrders(); });
 
   useEffect(() => {
     fetchOrders();
@@ -76,40 +122,14 @@ export default function CashierDashboard() {
       })
       .catch(() => {})
 
-    const channel = supabase
-      .channel('cashier-orders')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, (payload) => {
-        if (payload.eventType === 'UPDATE' && payload.new.status === 'billing') {
-           if (audioEnabledRef.current && audioRef.current) {
-             audioRef.current.play().catch(()=>console.log("Audio play failed"));
-             toast.error(`Table ${payload.new.table_number} requested the bill!`, {
-               duration: 6000,
-               icon: '🔔',
-               style: { background: '#ef4444', color: '#fff', fontWeight: 'bold' }
-             });
-           }
-        }
-        fetchOrders()
-      })
-      .subscribe()
+    const pollTimer = setInterval(fetchOrders, 5000)
 
-    const alertChannel = supabase
-      .channel('cashier-alerts')
-      .on('broadcast', { event: 'waiter_called' }, (payload) => {
-        if (audioEnabledRef.current && audioRef.current) {
-           audioRef.current.play().catch(()=>console.log("Audio play failed"));
-        }
-        toast.success(`Table ${payload.payload.table} is calling a Waiter!`, {
-           duration: 8000,
-           icon: '🙋‍♂️',
-           style: { background: '#3b82f6', color: '#fff', fontWeight: 'bold' }
-        });
-      })
-      .subscribe()
+    fetchCalls()
+    const callsTimer = setInterval(fetchCalls, 8000)
 
     return () => { 
-      supabase.removeChannel(channel)
-      supabase.removeChannel(alertChannel)
+      clearInterval(pollTimer)
+      clearInterval(callsTimer)
     }
   }, [])
 

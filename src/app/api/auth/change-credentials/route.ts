@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
     // Save dynamic credentials
     await saveDynamicOwnerCredentials(cleanEmail, cleanNewPassword);
 
-    const token = await createOwnerToken(cleanEmail);
+    const token = await createOwnerToken(cleanEmail, 30 * 24 * 60 * 60);
     const response = NextResponse.json({
       success: true,
       message: 'Owner credentials successfully updated.',

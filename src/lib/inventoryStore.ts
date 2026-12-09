@@ -1,7 +1,5 @@
 // Hybrid Persistent Inventory Management Engine (Supabase + Local JSON Fallback)
-import fs from 'fs';
-import path from 'path';
-import os from 'os';
+import { readState, updateState } from '@/lib/appState';
 
 export interface InventoryItem {
   id: string;
@@ -134,12 +132,8 @@ export interface InventoryStoreData {
   internalTransfers: InternalTransfer[];
 }
 
-const STATIC_DATA_DIR = path.join(process.cwd(), 'data');
-const DATA_DIR = (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ? os.tmpdir()
-  : STATIC_DATA_DIR;
-const INVENTORY_FILE = path.join(DATA_DIR, 'inventory-store.json');
-const STATIC_INVENTORY_FILE = path.join(STATIC_DATA_DIR, 'inventory-store.json');
+const INVENTORY_KEY = 'inventory_store';
+const MAX_LOG_ENTRIES = 1500; // keep the stored document small (it is rewritten on every order)
 
 // Default initial master data
 const DEFAULT_INVENTORY_ITEMS: InventoryItem[] = [
@@ -763,101 +757,102 @@ const DEFAULT_RECONCILIATION: DailyReconciliation[] = [
   }
 ];
 
-function ensureDataDirectory() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
+function defaultInventory(): InventoryStoreData {
+  return JSON.parse(JSON.stringify({
+    items: DEFAULT_INVENTORY_ITEMS,
+    purchases: DEFAULT_PURCHASES,
+    vendors: DEFAULT_VENDORS,
+    reconciliations: DEFAULT_RECONCILIATION,
+    logs: DEFAULT_LOGS,
+    recipes: DEFAULT_RECIPES,
+    purchaseOrders: DEFAULT_PURCHASE_ORDERS,
+    subRecipes: DEFAULT_SUB_RECIPES,
+    multiStageRecipes: DEFAULT_MULTI_STAGE_RECIPES,
+    internalTransfers: DEFAULT_INTERNAL_TRANSFERS
+  }));
 }
 
+function normalizeInventory(parsed: any): InventoryStoreData {
+  // Filter out old non-veg items if present from legacy runs
+  let rawItems: InventoryItem[] = Array.isArray(parsed.items) ? [...parsed.items] : [...DEFAULT_INVENTORY_ITEMS];
+  rawItems = rawItems.filter(i => !(i.name || '').toLowerCase().includes('chicken') && i.category !== ('Poultry & Meat' as any));
+  if (!rawItems.some(i => i.name.toLowerCase().includes('capsicum'))) {
+    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-capsicum')!);
+  }
+  if (!rawItems.some(i => i.name.toLowerCase().includes('cashew') || i.name.toLowerCase().includes('kaju'))) {
+    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-3')!);
+  }
+  if (!rawItems.some(i => i.name.toLowerCase().includes('mango'))) {
+    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-mango')!);
+  }
+  if (!rawItems.some(i => i.name.toLowerCase().includes('wheat'))) {
+    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-wheat')!);
+  }
+  if (!rawItems.some(i => i.name.toLowerCase().includes('pizza base'))) {
+    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-pizza-base')!);
+  }
+
+  const recipes = Array.isArray(parsed.recipes) && parsed.recipes.length > 0 ? parsed.recipes : DEFAULT_RECIPES;
+  const purchaseOrders = Array.isArray(parsed.purchaseOrders) && parsed.purchaseOrders.length > 0 ? parsed.purchaseOrders : DEFAULT_PURCHASE_ORDERS;
+  const subRecipes = Array.isArray(parsed.subRecipes) && parsed.subRecipes.length > 0 ? parsed.subRecipes : DEFAULT_SUB_RECIPES;
+  const multiStageRecipes = Array.isArray(parsed.multiStageRecipes) && parsed.multiStageRecipes.length > 0 ? parsed.multiStageRecipes : DEFAULT_MULTI_STAGE_RECIPES;
+  const internalTransfers = Array.isArray(parsed.internalTransfers) && parsed.internalTransfers.length > 0 ? parsed.internalTransfers : DEFAULT_INTERNAL_TRANSFERS;
+
+  return {
+    items: rawItems,
+    purchases: Array.isArray(parsed.purchases) ? parsed.purchases : DEFAULT_PURCHASES,
+    vendors: Array.isArray(parsed.vendors) ? parsed.vendors : DEFAULT_VENDORS,
+    reconciliations: Array.isArray(parsed.reconciliations) ? parsed.reconciliations : DEFAULT_RECONCILIATION,
+    logs: Array.isArray(parsed.logs) ? parsed.logs : DEFAULT_LOGS,
+    recipes,
+    purchaseOrders,
+    subRecipes,
+    multiStageRecipes,
+    internalTransfers
+  };
+}
+
+// The inventory lives in Supabase (app_state / 'inventory_store'). Business functions below are
+// synchronous and call getInventoryStore()/saveInventoryStore(); they must run inside
+// mutateInventory(), which loads the latest copy, runs them, and saves with compare-and-swap.
+let currentStore: InventoryStoreData | null = null;
+
 export function getInventoryStore(): InventoryStoreData {
-  ensureDataDirectory();
-  if (!fs.existsSync(INVENTORY_FILE)) {
-    if (fs.existsSync(STATIC_INVENTORY_FILE)) {
-      try {
-        const seedRaw = fs.readFileSync(STATIC_INVENTORY_FILE, 'utf-8');
-        fs.writeFileSync(INVENTORY_FILE, seedRaw, 'utf-8');
-      } catch {}
-    }
-  }
-
-  if (!fs.existsSync(INVENTORY_FILE)) {
-    const initialData: InventoryStoreData = {
-      items: DEFAULT_INVENTORY_ITEMS,
-      purchases: DEFAULT_PURCHASES,
-      vendors: DEFAULT_VENDORS,
-      reconciliations: DEFAULT_RECONCILIATION,
-      logs: DEFAULT_LOGS,
-      recipes: DEFAULT_RECIPES,
-      purchaseOrders: DEFAULT_PURCHASE_ORDERS,
-      subRecipes: DEFAULT_SUB_RECIPES,
-      multiStageRecipes: DEFAULT_MULTI_STAGE_RECIPES,
-      internalTransfers: DEFAULT_INTERNAL_TRANSFERS
-    };
-    fs.writeFileSync(INVENTORY_FILE, JSON.stringify(initialData, null, 2), 'utf-8');
-    return initialData;
-  }
-
-  try {
-    const raw = fs.readFileSync(INVENTORY_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-
-    // Filter out old non-veg items if present from legacy runs
-    let rawItems: InventoryItem[] = Array.isArray(parsed.items) ? parsed.items : DEFAULT_INVENTORY_ITEMS;
-    rawItems = rawItems.filter(i => !(i.name || '').toLowerCase().includes('chicken') && i.category !== ('Poultry & Meat' as any));
-    if (!rawItems.some(i => i.name.toLowerCase().includes('capsicum'))) {
-      rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-capsicum')!);
-    }
-    if (!rawItems.some(i => i.name.toLowerCase().includes('cashew') || i.name.toLowerCase().includes('kaju'))) {
-      rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-3')!);
-    }
-    if (!rawItems.some(i => i.name.toLowerCase().includes('mango'))) {
-      rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-mango')!);
-    }
-    if (!rawItems.some(i => i.name.toLowerCase().includes('wheat'))) {
-      rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-wheat')!);
-    }
-    if (!rawItems.some(i => i.name.toLowerCase().includes('pizza base'))) {
-      rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-pizza-base')!);
-    }
-
-    const recipes = Array.isArray(parsed.recipes) && parsed.recipes.length > 0 ? parsed.recipes : DEFAULT_RECIPES;
-    const purchaseOrders = Array.isArray(parsed.purchaseOrders) && parsed.purchaseOrders.length > 0 ? parsed.purchaseOrders : DEFAULT_PURCHASE_ORDERS;
-    const subRecipes = Array.isArray(parsed.subRecipes) && parsed.subRecipes.length > 0 ? parsed.subRecipes : DEFAULT_SUB_RECIPES;
-    const multiStageRecipes = Array.isArray(parsed.multiStageRecipes) && parsed.multiStageRecipes.length > 0 ? parsed.multiStageRecipes : DEFAULT_MULTI_STAGE_RECIPES;
-    const internalTransfers = Array.isArray(parsed.internalTransfers) && parsed.internalTransfers.length > 0 ? parsed.internalTransfers : DEFAULT_INTERNAL_TRANSFERS;
-
-    return {
-      items: rawItems,
-      purchases: Array.isArray(parsed.purchases) ? parsed.purchases : DEFAULT_PURCHASES,
-      vendors: Array.isArray(parsed.vendors) ? parsed.vendors : DEFAULT_VENDORS,
-      reconciliations: Array.isArray(parsed.reconciliations) ? parsed.reconciliations : DEFAULT_RECONCILIATION,
-      logs: Array.isArray(parsed.logs) ? parsed.logs : DEFAULT_LOGS,
-      recipes,
-      purchaseOrders,
-      subRecipes,
-      multiStageRecipes,
-      internalTransfers
-    };
-  } catch (e) {
-    console.error('Error reading inventory store file, restoring defaults:', e);
-    return {
-      items: DEFAULT_INVENTORY_ITEMS,
-      purchases: DEFAULT_PURCHASES,
-      vendors: DEFAULT_VENDORS,
-      reconciliations: DEFAULT_RECONCILIATION,
-      logs: DEFAULT_LOGS,
-      recipes: DEFAULT_RECIPES,
-      purchaseOrders: DEFAULT_PURCHASE_ORDERS,
-      subRecipes: DEFAULT_SUB_RECIPES,
-      multiStageRecipes: DEFAULT_MULTI_STAGE_RECIPES,
-      internalTransfers: DEFAULT_INTERNAL_TRANSFERS
-    };
-  }
+  if (!currentStore) throw new Error('Inventory accessed outside mutateInventory()/readInventory()');
+  return currentStore;
 }
 
 export function saveInventoryStore(store: InventoryStoreData): void {
-  ensureDataDirectory();
-  fs.writeFileSync(INVENTORY_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  currentStore = store;
+}
+
+/** Read-only snapshot (does not write). */
+export async function readInventory(): Promise<InventoryStoreData> {
+  const row = await readState<any>(INVENTORY_KEY);
+  return row ? normalizeInventory(row.value) : defaultInventory();
+}
+
+/** Run a synchronous inventory change atomically across all serverless instances. */
+export async function mutateInventory<R>(fn: (store: InventoryStoreData) => R): Promise<R> {
+  return updateState<InventoryStoreData, R>(
+    INVENTORY_KEY,
+    () => defaultInventory(),
+    (value) => {
+      const store = normalizeInventory(value);
+      currentStore = store;
+      try {
+        const result = fn(store);
+        const finalStore = currentStore as InventoryStoreData;
+        if (finalStore.logs.length > MAX_LOG_ENTRIES) finalStore.logs = finalStore.logs.slice(0, MAX_LOG_ENTRIES);
+        // updateState persists changes made to the object it passed in: copy back.
+        for (const k of Object.keys(value as any)) delete (value as any)[k];
+        Object.assign(value as any, finalStore);
+        return result;
+      } finally {
+        currentStore = null;
+      }
+    }
+  );
 }
 
 // -------------------------------------------------------------
@@ -883,7 +878,7 @@ export function recordStockInward(payload: {
   const { qty } = payload;
   if (!qty || qty <= 0) throw new Error("Invalid quantity for stock inward");
 
-  let target = store.items.find(i => 
+  const target = store.items.find(i => 
     (payload.itemId && i.id === payload.itemId) || 
     (payload.itemName && i.name.toLowerCase() === payload.itemName.toLowerCase())
   );
@@ -953,7 +948,7 @@ export function recordStockInward(payload: {
   store.purchases.unshift(newPurchase);
 
   // Update Vendor Ledger Account
-  let vendor = store.vendors.find(v => v.name.toLowerCase() === vName.toLowerCase());
+  const vendor = store.vendors.find(v => v.name.toLowerCase() === vName.toLowerCase());
   if (vendor) {
     vendor.totalPurchased += totalCost;
     if (pStatus === "PENDING_CREDIT") {

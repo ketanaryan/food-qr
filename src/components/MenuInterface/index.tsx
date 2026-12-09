@@ -19,7 +19,6 @@ import {
   ChevronRight,
   Filter
 } from "lucide-react"
-import { supabase } from "@/lib/supabase"
 import { IMenu } from "@/types/menu"
 import { motion, AnimatePresence } from "framer-motion"
 import { DEFAULT_MENU_ITEMS } from "@/lib/defaultMenu"
@@ -111,19 +110,16 @@ function MerchantPage({ merchantId, token, isPosMode = false }: { merchantId: st
 
   const handleCallWaiter = async () => {
     toast.success("Waiter has been notified! They will be at your table shortly.");
-    const channel = supabase.channel('cashier-alerts');
-    channel.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        channel.send({
-          type: 'broadcast',
-          event: 'waiter_called',
-          payload: { table: merchantId },
-        });
-      }
-    });
-    setTimeout(() => {
-      supabase.removeChannel(channel);
-    }, 2000);
+    try {
+      const res = await fetch('/api/waiter-call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: merchantId, token }),
+      });
+      if (!res.ok) toast.error("Could not reach the waiter. Please try again or wave to the staff.");
+    } catch {
+      toast.error("Could not reach the waiter. Please try again or wave to the staff.");
+    }
   };
 
   // Total veg and non-veg counts across all menu items
@@ -171,6 +167,7 @@ function MerchantPage({ merchantId, token, isPosMode = false }: { merchantId: st
   // Auto-reset category if currently selected category has no items in the active diet filter
   useEffect(() => {
     if (selectedCategory !== "ALL" && !sectionsList.includes(selectedCategory)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset filter when the diet toggle changes
       setSelectedCategory("ALL");
     }
   }, [sectionsList, selectedCategory]);

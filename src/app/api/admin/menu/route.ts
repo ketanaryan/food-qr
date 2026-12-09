@@ -1,11 +1,8 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder_key';
-const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
 
 export async function POST(req: Request) {
   try {
@@ -41,7 +38,7 @@ export async function POST(req: Request) {
       if (Object.keys(sanitized).length === 0 || !sanitized.name || typeof sanitized.price !== 'number') {
         return NextResponse.json({ success: false, message: 'Valid name and numeric price are required for menu item.' }, { status: 400 });
       }
-      const { error } = await supabaseAdmin.from('menu').insert([sanitized]);
+      const { error } = await getSupabaseAdmin().from('menu').insert([sanitized]);
       if (error) throw error;
     } else if (action === 'update') {
       const cleanId = String(id || '').trim();
@@ -52,14 +49,14 @@ export async function POST(req: Request) {
       if (Object.keys(sanitized).length === 0) {
         return NextResponse.json({ success: false, message: 'No valid menu fields provided to update.' }, { status: 400 });
       }
-      const { error } = await supabaseAdmin.from('menu').update(sanitized).eq('id', cleanId);
+      const { error } = await getSupabaseAdmin().from('menu').update(sanitized).eq('id', cleanId);
       if (error) throw error;
     } else if (action === 'delete') {
       const cleanId = String(id || '').trim();
       if (!cleanId) {
         return NextResponse.json({ success: false, message: 'Invalid menu item ID' }, { status: 400 });
       }
-      const { error } = await supabaseAdmin.from('menu').delete().eq('id', cleanId);
+      const { error } = await getSupabaseAdmin().from('menu').delete().eq('id', cleanId);
       if (error) throw error;
     }
 

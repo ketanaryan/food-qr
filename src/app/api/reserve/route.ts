@@ -1,9 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
+import { getSupabaseAdmin } from '@/lib/serverSupabase';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
 
 // In-memory rate limiting maps for reservations
 const reserveRateLimit = new Map<string, number>();
@@ -53,7 +50,7 @@ export async function POST(req: Request) {
 
     const orderNumber = Math.floor(1000 + Math.random() * 9000);
 
-    const { error } = await supabaseAdmin.from('orders').insert([{
+    const { error } = await getSupabaseAdmin().from('orders').insert([{
       table_number: 'RESERVATION',
       status: 'pending_reservation',
       total_amount: 0,

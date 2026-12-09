@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { supabase } from "@/lib/supabase";
+import { useLive } from "@/lib/useLive";
 import { 
   Receipt, ChefHat, Search, Plus, Minus, X, Check, Clock, 
   RotateCcw, Printer, Send, Smartphone, DollarSign, Split, 
@@ -237,7 +237,8 @@ export default function PetpoojaPOSPage() {
     // 3-second resilient polling so billing desk live table statuses sync smoothly
     const pollInterval = setInterval(() => {
       fetchOrders();
-    }, 3000);
+    }, 5000);
+    const settledInterval = setInterval(fetchSettledOrders, 15000);
 
     // Fetch dynamic captains roster from admin API
     fetch("/api/admin/captains")
@@ -260,110 +261,57 @@ export default function PetpoojaPOSPage() {
       })
       .catch(() => {});
 
-    const channel = supabase
-      .channel("petpooja-pos-orders")
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, (payload) => {
-        if (payload.eventType === "UPDATE" && payload.new.status === "billing") {
-          if (audioEnabledRef.current && audioRef.current) {
-            audioRef.current.play().catch(() => {});
-            toast(`Table ${payload.new.table_number} requested the Bill!`, {
-              icon: "🔔",
-              duration: 5000,
-              style: { background: "#ea580c", color: "#fff", fontWeight: "bold" }
-            });
-          }
-        }
-        fetchOrders();
-        fetchSettledOrders();
-      })
-      .subscribe();
-
     return () => {
       clearInterval(pollInterval);
-      supabase.removeChannel(channel);
+      clearInterval(settledInterval);
     };
   }, []);
 
+  const billingSeenRef = React.useRef<Set<string> | null>(null);
+
   const fetchOrders = async () => {
     try {
-      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing");
+      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served,billing", { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {
-          if (json.orders.length > 0) {
-            setOrders(json.orders);
-            if (typeof window !== 'undefined') {
-              try {
-                localStorage.setItem('wb_pos_active_backup', JSON.stringify(json.orders));
-              } catch {}
-            }
-            setLoading(false);
-            return;
-          } else {
-            if (typeof window !== 'undefined') {
-              try {
-                const cached = localStorage.getItem('wb_pos_active_backup');
-                if (cached) {
-                  const parsed = JSON.parse(cached);
-                  if (Array.isArray(parsed) && parsed.length > 0) {
-                    setOrders(parsed);
-                    fetch('/api/orders/sync', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ orders: parsed })
-                    }).catch(() => {});
-                    setLoading(false);
-                    return;
-                  }
+          // Chime when a table newly requests the bill (replaces the old realtime listener)
+          const billingNow = new Set<string>(json.orders.filter((o: any) => o.status === 'billing').map((o: any) => String(o.id)));
+          if (billingSeenRef.current) {
+            for (const o of json.orders) {
+              if (o.status === 'billing' && !billingSeenRef.current.has(String(o.id))) {
+                if (audioEnabledRef.current && audioRef.current) {
+                  audioRef.current.play().catch(() => {});
+                  toast(`Table ${o.table_number} requested the Bill!`, {
+                    icon: "🔔",
+                    duration: 5000,
+                    style: { background: "#ea580c", color: "#fff", fontWeight: "bold" }
+                  });
                 }
-              } catch {}
+                break;
+              }
             }
-            setOrders([]);
-            setLoading(false);
-            return;
           }
+          billingSeenRef.current = billingNow;
+          setOrders(json.orders);
         }
       }
-    } catch {}
-
-    try {
-      const { data } = await supabase
-        .from("orders")
-        .select("*")
-        .neq("status", "archived")
-        .neq("status", "completed")
-        .neq("status", "rejected")
-        .order("created_at", { ascending: false });
-
-      if (data) setOrders(data);
     } catch {}
     setLoading(false);
   };
 
+  useLive((kind) => { if (kind !== 'alerts') { fetchOrders(); fetchSettledOrders(); } });
+
   const fetchSettledOrders = async () => {
     try {
-      const res = await fetch("/api/orders?status=completed");
+      const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0); // only today's settled bills (keeps the poll light)
+      const res = await fetch(`/api/orders?status=completed&limit=500&from=${encodeURIComponent(dayStart.toISOString())}`, { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {
           setSettledOrders(json.orders);
-          return;
         }
       }
-    } catch {}
-
-    try {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      const { data } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("status", "completed")
-        .gte("created_at", today.toISOString())
-        .order("created_at", { ascending: false });
-
-      if (data) setSettledOrders(data);
     } catch {}
   };
 
@@ -2453,7 +2401,7 @@ export default function PetpoojaPOSPage() {
               {/* Day Sales & Tax Summary */}
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
                 <div className="bg-white p-3 sm:p-4 rounded-2xl border border-gray-200 shadow-xs">
-                  <span className="text-[11px] sm:text-xs font-bold text-gray-500">Today's Settled Bills</span>
+                  <span className="text-[11px] sm:text-xs font-bold text-gray-500">Today&apos;s Settled Bills</span>
                   <div className="text-xl sm:text-2xl font-black font-mono text-gray-900 mt-0.5">{settledOrders.length}</div>
                   <div className="text-[10px] text-gray-400 mt-0.5">Completed Sessions</div>
                 </div>
@@ -2498,7 +2446,7 @@ export default function PetpoojaPOSPage() {
               <div className="bg-white rounded-2xl border border-gray-200 shadow-xs overflow-hidden">
                 <div className="p-3.5 border-b border-gray-200 flex justify-between items-center">
                   <div>
-                    <h3 className="font-bold text-xs sm:text-sm text-gray-900">Today's Completed Invoices</h3>
+                    <h3 className="font-bold text-xs sm:text-sm text-gray-900">Today&apos;s Completed Invoices</h3>
                     <p className="text-[11px] text-gray-500 mt-0.5">Official GST billing register with exact collected amounts</p>
                   </div>
                   <span className="text-[11px] text-gray-500 font-mono">{new Date().toLocaleDateString()}</span>
