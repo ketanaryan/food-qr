@@ -17,14 +17,12 @@ export default function OfflineBanner() {
     };
     const goOnline = () => { setOnline(true); tryFlush(); };
     const goOffline = () => setOnline(false);
-    setOnline(navigator.onLine);
-    refresh();
-    tryFlush();
+    const init = setTimeout(() => { setOnline(navigator.onLine); refresh(); tryFlush(); }, 0);
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
     const off = onQueueChange(refresh);
     const t = setInterval(tryFlush, 10000);
-    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); off(); clearInterval(t); };
+    return () => { clearTimeout(init); window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); off(); clearInterval(t); };
   }, []);
 
   if (online && pending === 0) return null;
