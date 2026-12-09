@@ -354,6 +354,12 @@ export default function KitchenDashboard() {
   }, [audioEnabled]);
 
   const updateStatus = async (id: number, newStatus: string) => {
+    let reason: string | undefined;
+    if (newStatus === 'rejected') {
+      const r = typeof window !== 'undefined' ? window.prompt('Reason for rejecting this order? (e.g. item out of stock, duplicate, customer cancelled)') : null;
+      if (!r || r.trim().length < 2) return;
+      reason = r.trim();
+    }
     // Optimistic Update
     setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus as any } : o));
 
@@ -365,7 +371,7 @@ export default function KitchenDashboard() {
           'Content-Type': 'application/json',
           'x-staff-pin': staffPin
         },
-        body: JSON.stringify({ orderIds: [id], status: newStatus })
+        body: JSON.stringify({ orderIds: [id], status: newStatus, reason })
       });
       const data = await res.json();
       if (!data.success) {

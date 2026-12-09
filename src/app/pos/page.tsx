@@ -1,5 +1,6 @@
 "use client";
 
+import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
 import React, { useState, useEffect, useRef } from "react";
 import { useLive } from "@/lib/useLive";
 import { 
@@ -516,16 +517,26 @@ export default function PetpoojaPOSPage() {
     }
 
     try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          table_number: selectedTable,
-          items: formattedItems
-        })
-      });
+      const orderBody = { table_number: selectedTable, items: formattedItems };
+      const idemKey = newKey();
+      let res: Response;
+      try {
+        res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+          body: JSON.stringify(orderBody)
+        });
+      } catch (netErr) {
+        if (isNetworkError(netErr)) {
+          // No connection: keep the order on this device and send it automatically when back online
+          enqueueOrder(idemKey, orderBody);
+          toast("Offline — order saved on this device, will reach the kitchen automatically", { icon: "📶", duration: 5000 });
+          setCart({});
+          setCookingNotes("");
+          return null;
+        }
+        throw netErr;
+      }
 
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -650,7 +661,7 @@ export default function PetpoojaPOSPage() {
   };
 
   // 4. PRINT 80MM PETPOOJA GST INVOICE WITH DYNAMIC UPI QR
-  const printOfficialInvoice = (
+  const printOfficialInvoice = async (
     tableNumber: string, 
     groupOrders: any[], 
     subTot: number, 
@@ -676,7 +687,13 @@ export default function PetpoojaPOSPage() {
 
     const firstOrder = groupOrders[0];
     const orderNum = firstOrder?.order_number || firstOrder?.id || 101;
-    const invoiceNo = `HWB-${String(orderNum).padStart(4, '0')}`;
+    // Sequential GST invoice number from the server (same number every time for this bill)
+    let invoiceNo = `HWB-${String(orderNum).padStart(4, '0')}`;
+    try {
+      const ir = await fetch('/api/orders/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderIds: groupOrders.map((o: any) => o.id) }) });
+      const ij = await ir.json();
+      if (ij?.success && ij.invoiceNo) invoiceNo = ij.invoiceNo;
+    } catch {}
 
     const isDelivery = String(tableNumber || '').match(/^(Swiggy|Zomato|Takeaway)/i);
     const orderType = isDelivery ? tableNumber : 'Dine-in';

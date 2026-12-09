@@ -27,6 +27,7 @@ interface BillData {
   grandTotal: number;
   paymentMethod: string;
   billSessionId?: string;
+  invoiceNo?: string;
 }
 
 export default function BillViewer({ params }: { params: Promise<{ ids: string }> }) {
@@ -78,6 +79,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       let storedGrandTotal: number | undefined;
       let detectedPaymentMethod = "CASH";
       let detectedBillSession = "";
+      let detectedInvoiceNo = "";
 
       const parsedItemsList: BillItem[] = [];
 
@@ -99,6 +101,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
               if (typeof item.grand_total === "number") storedGrandTotal = item.grand_total;
               if (item.payment_method) detectedPaymentMethod = item.payment_method;
               if (item.bill_session_id) detectedBillSession = item.bill_session_id;
+              if (item.invoice_no) detectedInvoiceNo = String(item.invoice_no);
             } else if (item.id === "PAYMENT_METHOD" && item.method) {
               detectedPaymentMethod = item.method;
             } else if (
@@ -151,6 +154,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
         grandTotal,
         paymentMethod: detectedPaymentMethod,
         billSessionId: detectedBillSession,
+        invoiceNo: detectedInvoiceNo,
       };
 
       setBillData(bill);
@@ -527,7 +531,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
               Invoice Reference
             </div>
             <div className="font-mono font-bold text-stone-800 mt-0.5">
-              WB-{billData.orderIds}
+              {billData.invoiceNo || `WB-${billData.orderIds}`}
             </div>
           </div>
           <div className="text-right">

@@ -5,6 +5,8 @@ import { verifyTableToken } from '@/lib/security';
 import { withTimeout } from '@/lib/supabaseBreaker';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { broadcastPing } from '@/lib/live';
+import { allocateInvoiceNo } from '@/lib/invoice';
+import { audit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +27,8 @@ const META_ITEM_IDS = new Set(['NOTE', 'SETTLEMENT_INFO', 'PAYMENT_METHOD', 'CUS
 const GST_RATE = 0.05;
 const SERVICE_CHARGE_RATE = 0.05;
 const DB_TIMEOUT_MS = 8000;
+// Staff may give up to this much discount; more needs the owner (logged-in owner session)
+const STAFF_MAX_DISCOUNT_PCT = 20;
 
 function parseItems(raw: unknown): any[] {
   try {
@@ -64,6 +68,7 @@ export async function POST(req: Request) {
       splitCash,
       table,
       tableToken,
+      reason,
     } = body;
 
     // 1. Validate order ids
@@ -81,7 +86,10 @@ export async function POST(req: Request) {
     if (status && !ALLOWED_STATUSES.includes(status)) return fail(`Invalid status: ${status}`, 400);
 
     // 3. Authorization. Everything requires staff EXCEPT a guest asking for their own table's bill.
-    const isAuthorizedStaff = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
+    const isOwner = await isOwnerAuthorized(req);
+    const isAuthorizedStaff = (await isStaffAuthorized(req)) || isOwner;
+    const actor = isOwner ? 'owner' : isAuthorizedStaff ? 'staff' : 'guest';
+    const cleanReason = typeof reason === 'string' ? reason.replace(/[<>]/g, '').trim().slice(0, 200) : '';
     const isCustomerBillRequest = status === 'billing' && !newTableNumber && !paymentMethod;
     if (!isAuthorizedStaff && !isCustomerBillRequest) {
       return fail('Unauthorized: Staff credentials required to perform this action.', 403);
@@ -125,6 +133,7 @@ export async function POST(req: Request) {
       );
       if (error) throw new Error(error.message);
       after(() => broadcastPing('orders', { tables: [...Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))), cleanTargetTable] }));
+      after(() => audit(actor, 'TABLE_SHIFT', { orderIds: cleanOrderIds, from: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))), to: cleanTargetTable }));
       return NextResponse.json({ success: true, message: `Table shifted to ${cleanTargetTable}` }, { status: 200 });
     }
 
@@ -156,6 +165,9 @@ export async function POST(req: Request) {
       const billable = dbOrders.filter(o => o.status !== 'rejected');
       const subtotal = Math.round(billable.reduce((sum, o) => sum + foodSubtotal(parseItems(o.items)), 0));
       const cleanDiscount = Math.min(subtotal, Math.max(0, Math.round(Number(discount) || 0)));
+      if (!isOwner && subtotal > 0 && cleanDiscount * 100 > subtotal * STAFF_MAX_DISCOUNT_PCT) {
+        return fail(`Discount above ${STAFF_MAX_DISCOUNT_PCT}% needs owner approval. Ask the owner to log in or apply it.`, 403);
+      }
       const net = subtotal - cleanDiscount;
       const gst = Math.round(net * GST_RATE);
       const cleanServiceCharge = Number(serviceCharge) > 0 ? Math.round(net * SERVICE_CHARGE_RATE) : 0;
@@ -170,6 +182,10 @@ export async function POST(req: Request) {
 
       const settledAt = new Date().toISOString();
       const billSessionId = `BILL-${Date.now().toString().slice(-6)}`;
+      let invoiceNo: string | undefined;
+      if (isCompleting) {
+        try { invoiceNo = await allocateInvoiceNo(cleanOrderIds); } catch (e) { console.warn('[invoice] allocation failed', (e as Error)?.message); }
+      }
       const finalStatus = status || 'completed';
 
       for (const ord of toSettle) {
@@ -182,6 +198,7 @@ export async function POST(req: Request) {
             id: 'SETTLEMENT_INFO',
             settled_at: settledAt,
             bill_session_id: billSessionId,
+            invoice_no: invoiceNo,
             payment_method: cleanPaymentMethod || 'CASH',
             subtotal,
             discount: cleanDiscount,
@@ -203,11 +220,15 @@ export async function POST(req: Request) {
       }
 
       after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
-      return NextResponse.json({ success: true, message: 'Orders updated securely', grandTotal }, { status: 200 });
+      after(() => audit(actor, 'SETTLE', { orderIds: cleanOrderIds, table: dbOrders[0]?.table_number, invoiceNo, method: cleanPaymentMethod, subtotal, discount: cleanDiscount, gst, serviceCharge: cleanServiceCharge, grandTotal, reason: cleanReason || undefined }));
+      return NextResponse.json({ success: true, message: 'Orders updated securely', grandTotal, invoiceNo }, { status: 200 });
     }
 
     // 6. Plain status change (kitchen progress, guest bill request, reject/archive)
     if (!status) return fail('Nothing to update.', 400);
+    if (status === 'rejected' && isAuthorizedStaff && cleanReason.length < 2) {
+      return fail('A reason is required to reject / void an order.', 400);
+    }
     const { error } = await withTimeout(
       () => supabase.from('orders').update({ status }).in('id', cleanOrderIds),
       DB_TIMEOUT_MS
@@ -215,6 +236,9 @@ export async function POST(req: Request) {
     if (error) throw new Error(error.message);
 
     after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
+    if (status === 'rejected' || status === 'archived') {
+      after(() => audit(actor, status === 'rejected' ? 'VOID_ORDER' : 'ARCHIVE_ORDER', { orderIds: cleanOrderIds, table: dbOrders[0]?.table_number, reason: cleanReason || undefined }));
+    }
     return NextResponse.json({ success: true, message: 'Orders updated securely' }, { status: 200 });
   } catch (error: any) {
     console.error('Orders update API error:', error);

@@ -1,5 +1,6 @@
 "use client";
 
+import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLive } from "@/lib/useLive";
 import { 
@@ -357,16 +358,26 @@ export default function CaptainPortal() {
     }
 
     try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          table_number: selectedTable,
-          items: formattedItems
-        })
-      });
+      const orderBody = { table_number: selectedTable, items: formattedItems };
+      const idemKey = newKey();
+      let res: Response;
+      try {
+        res = await fetch("/api/orders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": idemKey },
+          body: JSON.stringify(orderBody)
+        });
+      } catch (netErr) {
+        if (isNetworkError(netErr)) {
+          // No connection: keep the order on this device and send it automatically when back online
+          enqueueOrder(idemKey, orderBody);
+          toast("Offline — order saved on this device, will reach the kitchen automatically", { icon: "📶", duration: 5000 });
+          setCart({});
+          setCookingNotes("");
+          return null;
+        }
+        throw netErr;
+      }
 
       const data = await res.json();
       if (!res.ok || !data.success) {

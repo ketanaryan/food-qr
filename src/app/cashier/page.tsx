@@ -246,7 +246,7 @@ export default function CashierDashboard() {
     }
   }
 
-  const printReceipt = (tableNumber: string, groupOrders: any[], subtotal: number, gst: number, serviceCharge: number, grandTotal: number, paymentMethod?: string, splitDetails?: { cash: number; upi: number }) => {
+  const printReceipt = async (tableNumber: string, groupOrders: any[], subtotal: number, gst: number, serviceCharge: number, grandTotal: number, paymentMethod?: string, splitDetails?: { cash: number; upi: number }) => {
     const printWindow = window.open('', '', 'width=420,height=700');
     if (!printWindow) return toast.error('Please allow popups to print receipts');
 
@@ -264,7 +264,13 @@ export default function CashierDashboard() {
     // Invoice No
     const firstOrder = groupOrders[0];
     const orderNum = firstOrder?.order_number || firstOrder?.id || 101;
-    const invoiceNo = `HWB-${String(orderNum).padStart(4, '0')}`;
+    // Sequential GST invoice number from the server (same number every time for this bill)
+    let invoiceNo = `HWB-${String(orderNum).padStart(4, '0')}`;
+    try {
+      const ir = await fetch('/api/orders/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderIds: groupOrders.map((o: any) => o.id) }) });
+      const ij = await ir.json();
+      if (ij?.success && ij.invoiceNo) invoiceNo = ij.invoiceNo;
+    } catch {}
 
     // Order type & Location
     const isDelivery = tableNumber.match(/^(Swiggy|Zomato|Takeaway)/i);

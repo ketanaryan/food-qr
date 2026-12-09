@@ -3,6 +3,7 @@ import { Geist, Geist_Mono, Playfair_Display } from "next/font/google"
 import "./globals.css"
 import NavBar from "@/components/common/NavBar"
 import { Toaster } from "react-hot-toast"
+import OfflineBanner from "@/components/common/OfflineBanner"
 import PwaInstallPrompt from "@/components/common/PwaInstallPrompt"
 
 const geistSans = Geist({
@@ -70,6 +71,7 @@ export default function RootLayout({
         </main>
         <PwaInstallPrompt />
         <Toaster />
+        <OfflineBanner />
       </body>
     </html>
   )
