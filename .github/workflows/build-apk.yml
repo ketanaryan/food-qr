@@ -39,7 +39,7 @@ jobs:
           cd android
           chmod +x ./gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../White Bliss-POS.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "../White Bliss-POS.apk"
           cp app/build/outputs/apk/debug/app-debug.apk ../Bliss-POS.apk
           cd ..
 
@@ -50,7 +50,7 @@ jobs:
           cd android
           chmod +x ./gradlew
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ../White Bliss-Captain.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "../White Bliss-Captain.apk"
           cp app/build/outputs/apk/debug/app-debug.apk ../Bliss-Captain.apk
           cd ..
 
