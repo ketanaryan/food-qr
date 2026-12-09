@@ -122,10 +122,10 @@ export default function CashierDashboard() {
       })
       .catch(() => {})
 
-    const pollTimer = setInterval(fetchOrders, 5000)
+    const pollTimer = setInterval(() => { if (!document.hidden) fetchOrders(); }, 8000)
 
     fetchCalls()
-    const callsTimer = setInterval(fetchCalls, 8000)
+    const callsTimer = setInterval(() => { if (!document.hidden) fetchCalls(); }, 15000)
 
     return () => { 
       clearInterval(pollTimer)

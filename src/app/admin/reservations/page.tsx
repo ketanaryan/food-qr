@@ -28,7 +28,7 @@ export default function ReservationsPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data load on mount
     fetchReservations()
 
-    const interval = setInterval(fetchReservations, 10000)
+    const interval = setInterval(() => { if (!document.hidden) fetchReservations(); }, 20000)
     return () => clearInterval(interval)
   }, [])
 

@@ -106,10 +106,10 @@ export default function CaptainPortal() {
 
     // 3-second resilient polling so orders and table statuses update automatically
     const pollInterval = setInterval(() => {
-      fetchOrders();
-    }, 5000);
+      if (!document.hidden) fetchOrders();
+    }, 8000);
     fetchCalls();
-    const callsInterval = setInterval(fetchCalls, 8000);
+    const callsInterval = setInterval(() => { if (!document.hidden) fetchCalls(); }, 15000);
 
     return () => {
       clearInterval(pollInterval);

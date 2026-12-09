@@ -236,9 +236,9 @@ export default function PetpoojaPOSPage() {
 
     // 3-second resilient polling so billing desk live table statuses sync smoothly
     const pollInterval = setInterval(() => {
-      fetchOrders();
-    }, 5000);
-    const settledInterval = setInterval(fetchSettledOrders, 15000);
+      if (!document.hidden) fetchOrders();
+    }, 8000);
+    const settledInterval = setInterval(() => { if (!document.hidden) fetchSettledOrders(); }, 30000);
 
     // Fetch dynamic captains roster from admin API
     fetch("/api/admin/captains")

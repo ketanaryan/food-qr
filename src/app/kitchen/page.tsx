@@ -333,7 +333,7 @@ export default function KitchenDashboard() {
     fetchOrders();
 
     // 3-second high-speed polling for commercial kitchen operations
-    const interval = setInterval(fetchOrders, 5000);
+    const interval = setInterval(() => { if (!document.hidden) fetchOrders(); }, 8000);
     const handleVisibility = () => {
       if (document.visibilityState === "visible") fetchOrders();
     };

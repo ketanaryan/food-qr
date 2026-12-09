@@ -56,7 +56,7 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
     }
 
     fetchOrders();
-    const interval = setInterval(fetchOrders, 6000);
+    const interval = setInterval(() => { if (!document.hidden) fetchOrders(); }, 20000);
     refetchRef.current = fetchOrders;
 
 
