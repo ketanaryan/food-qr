@@ -21,6 +21,30 @@ export async function GET(req: Request) {
 }
 
 
+
+// Writes tolerate older table layouts: unknown columns are dropped and retried, and a
+// missing id default falls back to max(id)+1. Throws only when it truly cannot save.
+async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, rowId?: any): Promise<void> {
+  let body: any = { ...payload };
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const q = mode === 'insert' ? sb.from('menu').insert([body]) : sb.from('menu').update(body).eq('id', rowId);
+    const { error } = await q;
+    if (!error) return;
+    const msg = String(error.message || '');
+    const col = msg.match(/'([a-z_]+)' column/i)?.[1] || msg.match(/column "?([a-z_]+)"? of relation/i)?.[1]
+      || msg.match(/column menu\.([a-z_]+) does not exist/i)?.[1];
+    if (col && col in body && col !== 'name' && col !== 'price') { delete body[col]; continue; }
+    if (mode === 'insert' && /null value in column "id"/i.test(msg)) {
+      const { data } = await sb.from('menu').select('id').order('id', { ascending: false }).limit(1);
+      const last = Number(data?.[0]?.id);
+      body.id = Number.isFinite(last) ? last + 1 : 1;
+      continue;
+    }
+    throw error;
+  }
+  throw new Error('Could not save menu item');
+}
+
 async function findRow(sb: any, cleanId: string): Promise<any | null> {
   if (/^\d+$/.test(cleanId)) {
     const { data } = await sb.from('menu').select('*').eq('id', cleanId).limit(1);
@@ -68,8 +92,7 @@ export async function POST(req: Request) {
       if (Object.keys(sanitized).length === 0 || !sanitized.name || typeof sanitized.price !== 'number') {
         return NextResponse.json({ success: false, message: 'Valid name and numeric price are required for menu item.' }, { status: 400 });
       }
-      const { error } = await getSupabaseAdmin().from('menu').insert([sanitized]);
-      if (error) throw error;
+      await resilientWrite(getSupabaseAdmin(), 'insert', sanitized);
     } else if (action === 'update') {
       const cleanId = String(id || '').trim();
       if (!cleanId) {
@@ -82,8 +105,7 @@ export async function POST(req: Request) {
       const sb = getSupabaseAdmin();
       const row = await findRow(sb, cleanId);
       if (row) {
-        const { error } = await sb.from('menu').update(sanitized).eq('id', row.id);
-        if (error) throw error;
+        await resilientWrite(sb, 'update', sanitized, row.id);
       } else {
         // Default-menu item with no DB row yet: create an overlay row
         const def: any = DEFAULT_MENU_ITEMS.find((d: any) => String(d.id) === cleanId);
@@ -93,8 +115,7 @@ export async function POST(req: Request) {
           is_veg: def.isVeg, image_url: def.imageUrl, is_available: true,
           ...sanitized,
         };
-        const { error } = await sb.from('menu').insert([overlay]);
-        if (error) throw error;
+        await resilientWrite(sb, 'insert', overlay);
       }
     } else if (action === 'delete') {
       const cleanId = String(id || '').trim();
@@ -111,11 +132,10 @@ export async function POST(req: Request) {
       }
       if (def) {
         // Built-in item: keep a hidden overlay so it stays removed from the guest menu
-        const { error } = await sb.from('menu').insert([{
+        await resilientWrite(sb, 'insert', {
           name: def.name, price: def.price, category: def.category, section: def.category,
           is_veg: def.isVeg, image_url: def.imageUrl, is_available: false,
-        }]);
-        if (error) throw error;
+        });
       }
     }
 

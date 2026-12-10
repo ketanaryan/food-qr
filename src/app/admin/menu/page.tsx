@@ -14,6 +14,7 @@ type MenuItem = {
   image_url: string;
   section: string;
   is_available: boolean;
+  is_veg?: boolean;
 };
 
 export default function MenuBuilder() {
@@ -84,6 +85,7 @@ export default function MenuBuilder() {
       ...formData,
       section: finalSection,
       is_available: formData.is_available ?? true,
+      is_veg: formData.is_veg ?? true,
     };
 
     try {
@@ -93,7 +95,7 @@ export default function MenuBuilder() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "insert", data: payload })
         });
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message);
         toast.success("New dish added successfully!");
       } else {
         const res = await fetch("/api/admin/menu", {
@@ -101,7 +103,7 @@ export default function MenuBuilder() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "update", id: editingId, data: payload })
         });
-        if (!res.ok) throw new Error();
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message);
         toast.success("Dish updated!");
       }
       
@@ -109,8 +111,8 @@ export default function MenuBuilder() {
       setFormData({});
       setCustomCategory("");
       fetchMenu();
-    } catch (e) {
-      toast.error("Failed to save dish");
+    } catch (e: any) {
+      toast.error(`Failed to save dish${e?.message ? ': ' + e.message : ''}`);
     }
   };
 
@@ -308,6 +310,19 @@ export default function MenuBuilder() {
                       onChange={e => setFormData({...formData, price: parseFloat(e.target.value)})}
                       placeholder="e.g. 290"
                     />
+                  </div>
+
+                  {/* Veg / Non-Veg */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Food Type</label>
+                    <select
+                      value={formData.is_veg === false ? "nonveg" : "veg"}
+                      onChange={e => setFormData({ ...formData, is_veg: e.target.value === "veg" })}
+                      className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold text-gray-800 focus:border-amber-500 outline-none bg-white"
+                    >
+                      <option value="veg">🟢 Veg</option>
+                      <option value="nonveg">🔴 Non-Veg</option>
+                    </select>
                   </div>
 
                   {/* Original Price */}
