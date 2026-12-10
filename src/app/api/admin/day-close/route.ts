@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/paged';
 import { NextResponse } from 'next/server';
 import { readState, updateState } from '@/lib/appState';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
@@ -72,13 +73,26 @@ export async function GET(req: Request) {
     // Fetch window with buffer for orders placed right before midnight
     const fetchStart = new Date(startObj.getTime() - 24 * 60 * 60 * 1000);
 
-    const { data: rawOrders, error: ordersError } = await getSupabaseAdmin()
-      .from('orders')
-      .select('*')
-      .in('status', ['completed'])
-      .gte('created_at', fetchStart.toISOString())
-      .lte('created_at', endObj.toISOString())
-      .order('created_at', { ascending: false });
+    let rawOrders: any[] = [];
+    let ordersError: any = null;
+    try {
+      rawOrders = await fetchAllRows(() => getSupabaseAdmin()
+        .from('orders')
+        .select('*')
+        .in('status', ['completed'])
+        .gte('created_at', fetchStart.toISOString())
+        .lte('created_at', endObj.toISOString())
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }));
+    } catch (e) { ordersError = e; }
+
+    // Anything still open (unpaid tables, forgotten tickets) is NOT in these sales: warn so money isn't missed
+    let openOrders = 0;
+    try {
+      const { count } = await getSupabaseAdmin().from('orders').select('id', { count: 'exact', head: true })
+        .in('status', ['received', 'pending', 'preparing', 'ready', 'served', 'billing']);
+      openOrders = count || 0;
+    } catch {}
 
     if (ordersError) {
       // Never produce a Z-report from incomplete data
@@ -131,6 +145,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
       date: dateParam,
+      openOrders,
       liveStats: {
         totalBills: dayBills.length,
         grossSales,

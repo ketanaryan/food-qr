@@ -290,7 +290,7 @@ export default function KitchenDashboard() {
 
   const fetchOrders = async () => {
     try {
-      const res = await fetch("/api/orders?status=received,pending,preparing,ready,served&limit=300", { cache: 'no-store' });
+      const res = await fetch(`/api/orders?status=received,pending,preparing,ready,served&limit=300&from=${encodeURIComponent(new Date(Date.now() - 12 * 3600 * 1000).toISOString())}`, { cache: 'no-store' });
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {

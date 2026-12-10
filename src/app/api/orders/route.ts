@@ -279,7 +279,9 @@ export async function GET(req: Request) {
     }
 
     const supabase = getSupabaseAdmin();
-    let query = supabase.from('orders').select('*').order('created_at', { ascending: false });
+    const staffLimit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, STAFF_MAX_LIMIT) : STAFF_DEFAULT_LIMIT;
+    const buildQuery = () => {
+    let query = supabase.from('orders').select('*').order('created_at', { ascending: false }).order('id', { ascending: false });
 
     if (orderIdParam) query = query.eq('id', orderIdParam);
     if (table) query = query.eq('table_number', table);
@@ -299,12 +301,27 @@ export async function GET(req: Request) {
       }
       if (fromParam && !isNaN(Date.parse(fromParam))) query = query.gte('created_at', fromParam);
       if (toParam && !isNaN(Date.parse(toParam))) query = query.lte('created_at', toParam);
-      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, STAFF_MAX_LIMIT) : STAFF_DEFAULT_LIMIT;
-      query = query.limit(limit);
     }
+    return query;
+    };
 
-    const { data, error } = await withTimeout(() => query, 8000);
-    if (error) throw new Error(error.message);
+    // Supabase/PostgREST silently caps a response at 1000 rows, so big report ranges are read page by page.
+    let data: any[] = [];
+    if (!isStaff) {
+      const r = await withTimeout(() => buildQuery(), 8000);
+      if (r.error) throw new Error(r.error.message);
+      data = (r.data || []) as any[];
+    } else {
+      const PAGE = 1000;
+      for (let from = 0; from < staffLimit; from += PAGE) {
+        const to = Math.min(from + PAGE, staffLimit) - 1;
+        const r = await withTimeout(() => buildQuery().range(from, to), 8000);
+        if (r.error) throw new Error(r.error.message);
+        const rows = (r.data || []) as any[];
+        data.push(...rows);
+        if (rows.length < to - from + 1) break;
+      }
+    }
 
     const seenIds = new Set<string>();
     const uniqueOrders: any[] = [];

@@ -24,3 +24,10 @@ all live in Supabase.
 ## 3. Smoke test before service
 - Owner login, staff login on a tablet, place a guest order from a table QR, see it appear on the kitchen screen
   instantly, move it through preparing -> ready -> served, request the bill, settle on POS, close the day.
+
+## Backups
+- Nightly (2:00 AM IST) Vercel Cron calls `/api/cron/backup`, which saves a gzipped full backup to the private Supabase Storage bucket `backups` (last 30 days kept).
+  Required: add env var `CRON_SECRET` (random string, 16+ chars) in Vercel, then redeploy. Vercel sends it automatically to the cron route.
+- Owner can download a backup anytime: Admin → Data Backup.
+- Restore (on your laptop): `NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/restore-backup.mjs <file.json|file.json.gz> --yes`
+- Also enable Supabase Pro daily backups / PITR for database-level recovery.

@@ -171,6 +171,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: "Reservations", href: "/admin/reservations", icon: CalendarDays },
     { name: "Menu Builder", href: "/admin/menu", icon: MenuIcon },
     { name: "Tables & Floors", href: "/admin/qr", icon: QrCode },
+    { name: "Audit Log", href: "/admin/audit", icon: ShieldCheck },
+    { name: "Data Backup", href: "/admin/backup", icon: Boxes },
   ];
 
   // If still hydrating/checking session
