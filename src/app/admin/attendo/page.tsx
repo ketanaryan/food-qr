@@ -335,6 +335,8 @@ export default function AttendoPage() {
 
   const [isAdvanceModalOpen, setIsAdvanceModalOpen] = useState(false);
   const [isAddStaffModalOpen, setIsAddStaffModalOpen] = useState(false);
+  const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  const [staffToDelete, setStaffToDelete] = useState<StaffMember | null>(null);
   const [isNewLeaveModalOpen, setIsNewLeaveModalOpen] = useState(false);
   const [isArrearModalOpen, setIsArrearModalOpen] = useState(false);
   const [isDetailedMode, setIsDetailedMode] = useState(false);
@@ -909,24 +911,71 @@ export default function AttendoPage() {
     logAction("Leave Applied", `${targetMember.name}: ${daysNum} days recorded`, "LEAVE");
   };
 
+  const openEditStaff = (member: StaffMember) => {
+    setNewStaffForm({
+      name: member.name, role: member.role, department: member.department, phone: member.phone,
+      monthlySalary: member.monthlySalary, shiftTiming: member.shiftTiming,
+      bankAccount: member.bankAccount, bankIFSC: member.bankIFSC,
+    });
+    setEditingStaffId(member.id);
+    setIsAddStaffModalOpen(true);
+  };
+
+  const handleDeleteStaff = (member: StaffMember) => {
+    saveStaff(staff.filter(s => s.id !== member.id));
+    const { [member.id]: _a, ...restAttendance } = attendance;
+    saveAttendance(restAttendance);
+    const { [member.id]: _m, ...restMonthly } = monthlyAttendance;
+    saveMonthlyAttendance(restMonthly);
+    saveAdvances(advances.filter(a => a.staffId !== member.id));
+    saveLeaves(leaves.filter(l => l.staffId !== member.id));
+    if (selectedStaffForHistory?.id === member.id) setSelectedStaffForHistory(null);
+    setStaffToDelete(null);
+    logAction("Staff Removed", `${member.name} (${member.role}) deleted from directory`, "SYSTEM");
+    toast.success(`${member.name} deleted.`);
+  };
+
   const handleAddStaffSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStaffForm.name || !newStaffForm.monthlySalary) return toast.error("Provide employee details.");
+
+    if (editingStaffId) {
+      const salary = Number(newStaffForm.monthlySalary);
+      const updatedList = staff.map(s => s.id === editingStaffId ? {
+        ...s,
+        name: String(newStaffForm.name).trim(),
+        role: (newStaffForm.role as any) || s.role,
+        department: (newStaffForm.department as any) || s.department,
+        phone: newStaffForm.phone ?? s.phone,
+        monthlySalary: salary,
+        dailyRate: Math.round(salary / 30),
+        shiftTiming: newStaffForm.shiftTiming || s.shiftTiming,
+        bankAccount: newStaffForm.bankAccount ?? s.bankAccount,
+        bankIFSC: newStaffForm.bankIFSC ?? s.bankIFSC,
+      } : s);
+      saveStaff(updatedList);
+      logAction("Staff Updated", `${newStaffForm.name} details updated`, "SYSTEM");
+      toast.success(`${newStaffForm.name} updated.`);
+      setIsAddStaffModalOpen(false);
+      setEditingStaffId(null);
+      setNewStaffForm({ name: "", role: "Captain", department: "Service", phone: "", monthlySalary: 14000 });
+      return;
+    }
 
     const newMember: StaffMember = {
       id: "st-" + Date.now(),
       name: newStaffForm.name,
       role: newStaffForm.role as any || "Captain",
       department: newStaffForm.department as any || "Service",
-      phone: newStaffForm.phone || "9800000000",
+      phone: newStaffForm.phone || "",
       monthlySalary: Number(newStaffForm.monthlySalary),
       dailyRate: Math.round(Number(newStaffForm.monthlySalary) / 30),
       joiningDate: todayStr,
       shiftTiming: newStaffForm.shiftTiming || "11:00 AM - 11:00 PM",
       leaveBalance: 5,
       heldArrears: 0,
-      bankAccount: newStaffForm.bankAccount || "501004" + Math.floor(10000000 + Math.random() * 90000000),
-      bankIFSC: newStaffForm.bankIFSC || "HDFC0001244"
+      bankAccount: newStaffForm.bankAccount || "",
+      bankIFSC: newStaffForm.bankIFSC || ""
     };
 
     const updated = [...staff, newMember];
@@ -2516,8 +2565,24 @@ export default function AttendoPage() {
                 <div className="text-xs text-zinc-500 space-y-1">
                   <div>Shift: <strong className="text-zinc-800">{member.shiftTiming}</strong></div>
                   <div>Leave Balance: <strong className="text-zinc-800">{member.leaveBalance} Days</strong></div>
-                  <div>Bank: <strong className="text-zinc-700 font-mono">{member.bankAccount}</strong></div>
+                  <div>Bank: <strong className="text-zinc-700 font-mono">{member.bankAccount || "—"}</strong></div>
                   <div>Held Arrears: <strong className="text-zinc-900 font-mono">₹{member.heldArrears}</strong></div>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditStaff(member)}
+                    className="flex-1 py-1.5 text-xs font-semibold border border-zinc-200 rounded-lg text-zinc-700 hover:bg-zinc-50"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStaffToDelete(member)}
+                    className="flex-1 py-1.5 text-xs font-semibold border border-red-200 rounded-lg text-red-600 hover:bg-red-50"
+                  >
+                    Delete
+                  </button>
                 </div>
               </div>
             ))}
@@ -2761,7 +2826,7 @@ export default function AttendoPage() {
       {isAddStaffModalOpen && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-xl border border-zinc-200">
-            <h3 className="font-semibold text-sm text-zinc-900">Add Staff Member</h3>
+            <h3 className="font-semibold text-sm text-zinc-900">{editingStaffId ? "Edit Staff Member" : "Add Staff Member"}</h3>
             <form onSubmit={handleAddStaffSubmit} className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-zinc-700 mb-1">Full Name</label>
@@ -2843,10 +2908,31 @@ export default function AttendoPage() {
                 />
               </div>
 
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-medium text-zinc-700 mb-1">Bank Account (optional)</label>
+                  <input
+                    type="text"
+                    value={newStaffForm.bankAccount || ""}
+                    onChange={e => setNewStaffForm({ ...newStaffForm, bankAccount: e.target.value })}
+                    className="w-full border border-zinc-200 rounded-lg p-2 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-zinc-700 mb-1">IFSC (optional)</label>
+                  <input
+                    type="text"
+                    value={newStaffForm.bankIFSC || ""}
+                    onChange={e => setNewStaffForm({ ...newStaffForm, bankIFSC: e.target.value })}
+                    className="w-full border border-zinc-200 rounded-lg p-2 text-xs font-mono"
+                  />
+                </div>
+              </div>
+
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddStaffModalOpen(false)}
+                  onClick={() => { setIsAddStaffModalOpen(false); setEditingStaffId(null); setNewStaffForm({ name: "", role: "Captain", department: "Service", phone: "", monthlySalary: 14000 }); }}
                   className="flex-1 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 rounded-lg font-medium"
                 >
                   Cancel
@@ -2855,13 +2941,46 @@ export default function AttendoPage() {
                   type="submit"
                   className="flex-1 py-2 bg-zinc-900 hover:bg-black text-white rounded-lg font-medium"
                 >
-                  Save Employee
+                  {editingStaffId ? "Save Changes" : "Save Employee"}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {/* MODAL: CONFIRM DELETE STAFF */}
+      {staffToDelete && (() => {
+        const dueAdvance = advances.filter(a => a.staffId === staffToDelete.id).reduce((sum, a) => sum + (a.remainingBalance || 0), 0);
+        return (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl w-full max-w-sm p-5 space-y-3 shadow-xl border border-zinc-200">
+              <h3 className="font-semibold text-sm text-zinc-900">Delete {staffToDelete.name}?</h3>
+              <p className="text-xs text-zinc-600">
+                {staffToDelete.name} ({staffToDelete.role}) ki attendance, advances aur leave history bhi hat jayegi. Ye wapas nahi aayega.
+              </p>
+              {dueAdvance > 0 && (
+                <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                  Dhyan do: is staff ka ₹{dueAdvance} advance abhi baaki hai.
+                </p>
+              )}
+              {staffToDelete.heldArrears > 0 && (
+                <p className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                  Is staff ka ₹{staffToDelete.heldArrears} arrears held hai.
+                </p>
+              )}
+              <div className="flex gap-2 pt-1">
+                <button type="button" onClick={() => setStaffToDelete(null)} className="flex-1 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 rounded-lg text-xs font-medium">
+                  Cancel
+                </button>
+                <button type="button" onClick={() => handleDeleteStaff(staffToDelete)} className="flex-1 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold">
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* MODAL 6: EMPLOYEE ATTENDANCE TRANSPARENCY CARD */}
       {selectedStaffForHistory && (
