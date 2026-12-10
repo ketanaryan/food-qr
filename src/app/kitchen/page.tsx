@@ -1,4 +1,5 @@
 "use client"
+import KitchenAlerts from "@/components/common/KitchenAlerts";
 import { reconcile, setPendingStatus, clearPending } from "@/lib/pendingOps";
 import React, { useEffect, useState, useRef } from "react";
 import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock } from "lucide-react";
@@ -420,6 +421,7 @@ export default function KitchenDashboard() {
         </div>
       )}
 
+      <KitchenAlerts />
       {/* DEDICATED KITCHEN DISPLAY TOP BAR */}
       <header className="mb-4 sm:mb-6 bg-[#1E1B16] text-white p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl shadow-xl border border-white/10 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">

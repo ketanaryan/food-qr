@@ -189,10 +189,12 @@ export async function POST(req: Request) {
         () => supabase.from('orders').select('id, status').eq('table_number', cleanTableNumber)
           .in('status', ['awaiting_approval', 'received', 'pending', 'preparing', 'ready', 'served', 'billing']).gte('created_at', since8h).limit(20), 8000);
       const rows = (open || []) as any[];
-      if (rows.some(r => r.status === 'awaiting_approval')) {
-        return NextResponse.json({ success: false, message: 'Your order is waiting for staff confirmation. Please wait a moment.' }, { status: 429 });
+      const pendingCount = rows.filter(r => r.status === 'awaiting_approval').length;
+      if (pendingCount >= 3) {
+        return NextResponse.json({ success: false, message: 'Your orders are being confirmed by our team. Please wait a moment before adding more.' }, { status: 429 });
       }
-      if (rows.length === 0) initialStatus = 'awaiting_approval';
+      // empty table, or still waiting on its first confirmation (max 3 such orders, so spam can't pile up)
+      if (rows.length === 0 || pendingCount > 0) initialStatus = 'awaiting_approval';
     }
 
     const orderNumber = String(randomInt(100000, 1000000));

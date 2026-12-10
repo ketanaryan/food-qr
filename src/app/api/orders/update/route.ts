@@ -7,7 +7,8 @@ import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { broadcastPing } from '@/lib/live';
 import { allocateInvoiceNo } from '@/lib/invoice';
 import { audit } from '@/lib/audit';
-import { mutateInventory, depleteStockForOrderItems } from '@/lib/inventoryStore';
+import { mutateInventory, depleteStockForOrderItems, restoreStockForOrderItems } from '@/lib/inventoryStore';
+import { pushKitchenAlert } from '@/lib/kitchenAlerts';
 
 export const dynamic = 'force-dynamic';
 
@@ -102,7 +103,7 @@ export async function POST(req: Request) {
 
     // Load the orders being touched (needed for ownership checks and server-side totals)
     const { data: existing, error: loadError } = await withTimeout(
-      () => supabase.from('orders').select('id, table_number, status, items, total_amount').in('id', cleanOrderIds),
+      () => supabase.from('orders').select('id, table_number, status, items, total_amount, order_number').in('id', cleanOrderIds),
       DB_TIMEOUT_MS
     );
     if (loadError) throw new Error(loadError.message);
@@ -166,6 +167,13 @@ export async function POST(req: Request) {
       const { error: eErr } = await withTimeout(() => supabase.from('orders').update(patch).eq('id', ord.id), DB_TIMEOUT_MS);
       if (eErr) throw new Error(eErr.message);
       after(() => broadcastPing('orders', { tables: [String(ord.table_number)] }));
+      if (ord.status !== 'awaiting_approval') {
+        after(async () => {
+          try { await mutateInventory(() => restoreStockForOrderItems(String(ord.order_number || ord.id), [{ name: itemName, qty: oldQty - newQty }])); } catch (e) { console.error('[inventory] restore failed', (e as Error)?.message); }
+          await pushKitchenAlert(String(ord.table_number), newQty === 0 ? `CANCEL ${oldQty}x ${itemName}${remainingFood ? '' : ' (whole order cancelled)'}` : `REDUCE ${itemName}: ${oldQty} → ${newQty}`);
+          await broadcastPing('alerts', { table: String(ord.table_number) });
+        });
+      }
       after(() => audit(actor, 'ITEM_EDIT', { orderId: ord.id, table: ord.table_number, item: itemName, from: oldQty, to: newQty, orderCancelled: !remainingFood, reason: cleanReason }));
       return NextResponse.json({ success: true, message: newQty === 0 ? 'Item cancelled' : 'Quantity reduced', orderCancelled: !remainingFood }, { status: 200 });
     }
@@ -290,6 +298,19 @@ export async function POST(req: Request) {
             try { await mutateInventory(() => depleteStockForOrderItems(String(o.id), parseItems(o.items).filter((i: any) => i && !META_ITEM_IDS.has(String(i.id))))); } catch (e) { console.error('[inventory] deduction failed on approve', (e as Error)?.message); }
           }
           await audit(actor, 'APPROVE_QR_ORDER', { orderIds: approved.map((o: any) => o.id), table: approved[0].table_number });
+        });
+      }
+    }
+    if (status === 'rejected') {
+      // Order cancelled after it had reached the kitchen: stock goes back and the cook is warned
+      const reached = dbOrders.filter((o: any) => ['received', 'pending', 'preparing', 'ready', 'served', 'billing'].includes(o.status));
+      if (reached.length > 0) {
+        after(async () => {
+          for (const o of reached) {
+            try { await mutateInventory(() => restoreStockForOrderItems(String(o.order_number || o.id), parseItems(o.items).filter((i: any) => i && !META_ITEM_IDS.has(String(i.id))))); } catch (e) { console.error('[inventory] restore failed', (e as Error)?.message); }
+            await pushKitchenAlert(String(o.table_number), `ORDER CANCELLED (KOT #${o.order_number || o.id})`);
+          }
+          await broadcastPing('alerts');
         });
       }
     }

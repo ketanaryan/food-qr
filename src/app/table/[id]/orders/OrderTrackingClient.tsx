@@ -485,12 +485,12 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  if (status === 'awaiting_approval') return <span className="flex items-center gap-1 text-xs font-bold text-purple-700 bg-purple-50 px-2 py-1 rounded-full"><Clock size={12}/> Waiting for staff to confirm</span>
+  if (status === 'awaiting_approval') return <span className="flex items-center gap-1 text-xs font-bold text-blue-700 bg-blue-50 px-2 py-1 rounded-full"><CheckCircle size={12}/> Order Placed ✓</span>
   if (status === 'received') return <span className="flex items-center gap-1 text-xs font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded-full"><Clock size={12}/> Received</span>
   if (status === 'preparing') return <span className="flex items-center gap-1 text-xs font-bold text-orange-600 bg-orange-50 px-2 py-1 rounded-full"><Utensils size={12}/> Preparing</span>
   if (status === 'ready') return <span className="flex items-center gap-1 text-xs font-bold text-green-600 bg-green-50 px-2 py-1 rounded-full"><CheckCircle size={12}/> Ready</span>
   if (status === 'served') return <span className="flex items-center gap-1 text-xs font-bold text-gray-600 bg-gray-100 px-2 py-1 rounded-full">Served</span>
   if (status === 'billing') return <span className="flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-50 px-2 py-1 rounded-full">Bill Requested</span>
-  if (status === 'rejected') return <span className="flex items-center gap-1 text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded-full">Cancelled</span>
+  if (status === 'rejected') return <span className="flex items-center gap-1 text-xs font-bold text-red-600 bg-red-50 px-2 py-1 rounded-full">Cancelled — please ask our staff</span>
   return null;
 }

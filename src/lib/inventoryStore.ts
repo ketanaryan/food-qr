@@ -1360,3 +1360,57 @@ export function saveMultiStageRecipe(recipe: MultiStageRecipe) {
   return store.multiStageRecipes;
 }
 
+
+// Puts ingredients back when a cooked-to-order item is cancelled / reduced BEFORE it was made
+// (mirror image of depleteStockForOrderItems; uses the same recipe + ingredient matching).
+export function restoreStockForOrderItems(orderNumber: string, items: Array<{ name: string; qty: number }>) {
+  const store = getInventoryStore();
+  const restored: Array<{ ingredient: string; qty: number; unit: string }> = [];
+  for (const orderItem of items) {
+    if (!orderItem.name || orderItem.name.startsWith("📝 Note:") || orderItem.name.startsWith("Cooking Note")) continue;
+    const orderQty = orderItem.qty || 1;
+    const cleanItemName = orderItem.name.toLowerCase().trim();
+    const recipe = store.recipes.find(r => {
+      const rName = r.menuItem.toLowerCase().trim();
+      return cleanItemName.includes(rName) || rName.includes(cleanItemName);
+    });
+    if (!recipe || !recipe.ingredients) continue;
+    for (const ing of recipe.ingredients) {
+      const back = Number((ing.qty * orderQty).toFixed(3));
+      const ingNameLower = ing.name.toLowerCase();
+      let invItem = store.items.find(i => i.name.toLowerCase() === ingNameLower);
+      if (!invItem) {
+        invItem = store.items.find(i => {
+          const n = i.name.toLowerCase();
+          return (
+            (ingNameLower.includes("paneer") && n.includes("paneer")) ||
+            (ingNameLower.includes("milk") && n.includes("milk")) ||
+            (ingNameLower.includes("butter") && n.includes("butter")) ||
+            (ingNameLower.includes("tomatoes") && n.includes("tomatoes")) ||
+            (ingNameLower.includes("rice") && n.includes("rice")) ||
+            ((ingNameLower.includes("kulfi") || ingNameLower.includes("ice cream")) && (n.includes("kulfi") || n.includes("ice cream")))
+          );
+        });
+      }
+      if (invItem) {
+        invItem.currentStock = Number((invItem.currentStock + back).toFixed(2));
+        invItem.lastUpdated = "Cancelled #" + orderNumber;
+        restored.push({ ingredient: invItem.name, qty: back, unit: invItem.unit });
+      }
+    }
+  }
+  if (restored.length > 0) {
+    store.logs.unshift({
+      id: "log-" + Date.now() + "-r",
+      itemName: `Cancelled Order #${orderNumber}`,
+      type: "ADJUSTMENT",
+      quantity: restored.reduce((a, d) => a + d.qty, 0),
+      unit: "Units",
+      notes: `Stock restored (item cancelled before cooking): ${restored.map(d => `${d.ingredient} (+${d.qty} ${d.unit})`).join(', ')}`,
+      cost: 0,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + " Today",
+    });
+    saveInventoryStore(store);
+  }
+  return { restored };
+}
