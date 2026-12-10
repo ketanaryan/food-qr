@@ -191,6 +191,7 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
     });
   });
 
+  const isIOS = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
   const isBilling = orders.some(o => o.status === 'billing');
   const upiUrl = upiUri(pay, grandTotal, `Table ${tableId} Bill`);
   const qrUrl = payQrImage(pay, grandTotal, `Table ${tableId} Bill`, 200);
@@ -294,6 +295,21 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
           >
             Pay ₹{grandTotal} via UPI App
           </a>
+
+          {isIOS && (
+            <div className="mb-3">
+              <p className="text-[11px] text-zinc-500 text-center mb-2">iPhone: pick your payment app directly</p>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { n: 'GPay', h: upiUrl.replace('upi://pay', 'gpay://upi/pay') },
+                  { n: 'PhonePe', h: upiUrl.replace('upi://', 'phonepe://') },
+                  { n: 'Paytm', h: upiUrl.replace('upi://', 'paytmmp://') },
+                ].map(a => (
+                  <a key={a.n} href={a.h} className="text-center text-xs font-bold py-2.5 rounded-lg border border-[#e8dfd3] bg-white text-zinc-800 active:scale-95">{a.n}</a>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="bg-[#FAF7F2] rounded-xl p-3 border border-[#ede3d5] text-[11px] text-[#6F624E] leading-relaxed">
             💵 <strong>Cash or Card?</strong> Inform your table captain or waiter to collect payment at your table.
