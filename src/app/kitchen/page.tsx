@@ -1,5 +1,5 @@
 "use client"
-import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
+import { reconcile, setPendingStatus, clearPending } from "@/lib/pendingOps";
 import React, { useEffect, useState, useRef } from "react";
 import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock } from "lucide-react";
 import { useLive } from "@/lib/useLive";
@@ -308,7 +308,8 @@ export default function KitchenDashboard() {
           }
           knownOrderIdsRef.current = nowIds;
 
-          setOrders(reconcile(uniqueOrders));
+          const hidden = loadCleared();
+          setOrders(reconcile(uniqueOrders).filter(o => !(o.status === 'served' && hidden.has(String(o.id)))));
           setIsOnline(true);
           return;
         }
@@ -388,24 +389,18 @@ export default function KitchenDashboard() {
     }
   };
 
-  const clearServed = async (ordersToClear: Order[]) => {
-    const ids = ordersToClear.map(o => o.id);
-    setPendingRemoved(ids);
-    setOrders(prev => prev.filter(o => !ids.includes(o.id)));
-    
-    try {
-      const staffPin = typeof window !== 'undefined' ? (sessionStorage.getItem("wb_station_pin") || '1234') : '1234';
-      await fetch('/api/orders/update', {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-staff-pin': staffPin
-        },
-        body: JSON.stringify({ orderIds: ids, status: 'archived' })
-      });
-    } catch (error) {
-      console.error("Error clearing served orders:", error);
-    }
+  // "Clear" only tidies THIS kitchen screen. The order stays 'served' in the database so the table
+  // remains open on POS / captain / cashier until it is actually billed and paid.
+  const CLEARED_KEY = 'wb_kitchen_cleared';
+  const loadCleared = (): Set<string> => {
+    try { return new Set<string>(JSON.parse(localStorage.getItem(CLEARED_KEY) || '[]')); } catch { return new Set<string>(); }
+  };
+  const clearServed = (ordersToClear: Order[]) => {
+    const cleared = loadCleared();
+    ordersToClear.forEach(o => cleared.add(String(o.id)));
+    try { localStorage.setItem(CLEARED_KEY, JSON.stringify(Array.from(cleared).slice(-500))); } catch {}
+    const ids = new Set(ordersToClear.map(o => String(o.id)));
+    setOrders(prev => prev.filter(o => !ids.has(String(o.id))));
   };
 
   const getTimeElapsed = (createdAt: string) => {
