@@ -291,6 +291,54 @@ const INITIAL_LOGS: AuditLog[] = [
   }
 ];
 
+
+// ---- Server sync (Supabase) -------------------------------------------------------------
+const SYNC_KEYS = [
+  "hwb_attendo_staff", "hwb_attendo_attendance", "hwb_attendo_monthly_attendance_v3",
+  "hwb_attendo_advances", "hwb_attendo_leaves", "hwb_attendo_logs", "hwb_attendo_locked",
+];
+const syncTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+let lastSyncToast = 0;
+function persistLocal(key: string, value: string) {
+  localStorage.setItem(key, value);
+  clearTimeout(syncTimers[key]);
+  syncTimers[key] = setTimeout(async () => {
+    try {
+      const res = await fetch("/api/admin/attendo", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, value }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      if (Date.now() - lastSyncToast > 20000) {
+        lastSyncToast = Date.now();
+        toast.error("Server par save nahi hua. Is device par saved hai, internet check karke dobara badlav karo.");
+      }
+    }
+  }, 500);
+}
+// Pull the shared copy from the server into localStorage; push any old local-only data once.
+async function hydrateFromServer(): Promise<void> {
+  try {
+    const res = await fetch("/api/admin/attendo", { cache: "no-store" });
+    if (!res.ok) return;
+    const { slices } = await res.json();
+    for (const key of SYNC_KEYS) {
+      if (slices && typeof slices[key] === "string") {
+        localStorage.setItem(key, slices[key]);
+      } else {
+        const local = localStorage.getItem(key);
+        if (local) {
+          fetch("/api/admin/attendo", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ key, value: local, onlyIfMissing: true }),
+          }).catch(() => {});
+        }
+      }
+    }
+  } catch { /* offline: fall back to this device's copy */ }
+}
+
 export default function AttendoPage() {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [attendance, setAttendance] = useState<{ [staffId: string]: AttendanceRecord }>({});
@@ -379,6 +427,13 @@ export default function AttendoPage() {
   const todayStr = new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 
   useEffect(() => {
+    let cancelled = false;
+    hydrateFromServer().then(() => { if (!cancelled) loadAll(); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadAll = () => {
     const savedStaff = localStorage.getItem("hwb_attendo_staff");
     const savedAttendance = localStorage.getItem("hwb_attendo_attendance");
     const savedAdvances = localStorage.getItem("hwb_attendo_advances");
@@ -422,7 +477,7 @@ export default function AttendoPage() {
         }
       })
       .catch(() => {});
-  }, []);
+  };
 
   const handleSaveCaptains = async (rosterToSave?: string[]) => {
     const listToSave = rosterToSave || captainsRoster;
@@ -534,7 +589,7 @@ export default function AttendoPage() {
       };
     });
     setAttendance(initMap);
-    localStorage.setItem("hwb_attendo_attendance", JSON.stringify(initMap));
+    persistLocal("hwb_attendo_attendance", JSON.stringify(initMap));
   };
 
   const initDefaultMonthly = (staffList: StaffMember[]) => {
@@ -561,22 +616,22 @@ export default function AttendoPage() {
       }
     });
     setMonthlyAttendance(res);
-    localStorage.setItem("hwb_attendo_monthly_attendance_v3", JSON.stringify(res));
+    persistLocal("hwb_attendo_monthly_attendance_v3", JSON.stringify(res));
   };
 
   const saveStaff = (updated: StaffMember[]) => {
     setStaff(updated);
-    localStorage.setItem("hwb_attendo_staff", JSON.stringify(updated));
+    persistLocal("hwb_attendo_staff", JSON.stringify(updated));
   };
 
   const saveAttendance = (updatedMap: { [id: string]: AttendanceRecord }) => {
     setAttendance(updatedMap);
-    localStorage.setItem("hwb_attendo_attendance", JSON.stringify(updatedMap));
+    persistLocal("hwb_attendo_attendance", JSON.stringify(updatedMap));
   };
 
   const saveMonthlyAttendance = (updated: { [staffId: string]: { [dayNum: number]: "PRESENT" | "HALF_DAY" | "ABSENT" | "PAID_LEAVE" | "WEEKLY_OFF" } }) => {
     setMonthlyAttendance(updated);
-    localStorage.setItem("hwb_attendo_monthly_attendance_v3", JSON.stringify(updated));
+    persistLocal("hwb_attendo_monthly_attendance_v3", JSON.stringify(updated));
   };
 
   const handleToggleMusterDay = (staffId: string, day: number) => {
@@ -625,12 +680,12 @@ export default function AttendoPage() {
 
   const saveAdvances = (updated: SalaryAdvance[]) => {
     setAdvances(updated);
-    localStorage.setItem("hwb_attendo_advances", JSON.stringify(updated));
+    persistLocal("hwb_attendo_advances", JSON.stringify(updated));
   };
 
   const saveLeaves = (updated: LeaveRequest[]) => {
     setLeaves(updated);
-    localStorage.setItem("hwb_attendo_leaves", JSON.stringify(updated));
+    persistLocal("hwb_attendo_leaves", JSON.stringify(updated));
   };
 
   const logAction = (action: string, details: string, type: AuditLog["type"]) => {
@@ -644,7 +699,7 @@ export default function AttendoPage() {
     };
     const updated = [newLog, ...logs];
     setLogs(updated);
-    localStorage.setItem("hwb_attendo_logs", JSON.stringify(updated));
+    persistLocal("hwb_attendo_logs", JSON.stringify(updated));
   };
 
   const handleSetStatus = (staffId: string, status: "PRESENT" | "HALF_DAY" | "ABSENT" | "PAID_LEAVE" | "WEEKLY_OFF") => {
@@ -875,7 +930,7 @@ export default function AttendoPage() {
   const handleTogglePayrollLock = () => {
     const nextState = !isPayrollLocked;
     setIsPayrollLocked(nextState);
-    localStorage.setItem("hwb_attendo_locked", nextState ? "true" : "false");
+    persistLocal("hwb_attendo_locked", nextState ? "true" : "false");
     if (nextState) {
       toast.success("Payroll period locked. Record finalized.");
       logAction("Payroll Locked", "October 2026 Payroll finalized & locked", "PAYROLL");
