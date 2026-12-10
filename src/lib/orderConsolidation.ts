@@ -9,6 +9,7 @@ export interface ConsolidatedBill {
   discount?: number;
   gst: number;
   service_charge: number;
+  ac_charge: number;
   grand_total: number;
   kot_count: number;
   payment_method: 'UPI' | 'CASH' | 'SWIGGY' | 'ZOMATO' | 'SPLIT' | 'UNKNOWN';
@@ -127,6 +128,7 @@ export function consolidateOrders(rawOrders: any[]): ConsolidatedBill[] {
     let storedDiscount: number | undefined = undefined;
     let storedGst: number | undefined = undefined;
     let storedServiceCharge: number | undefined = undefined;
+    let storedAc: number | undefined = undefined;
     let storedGrandTotal: number | undefined = undefined;
     let storedSplitCash: number | undefined = undefined;
     let storedSplitUpi: number | undefined = undefined;
@@ -140,6 +142,7 @@ export function consolidateOrders(rawOrders: any[]): ConsolidatedBill[] {
         if (typeof sInfo.discount === 'number') storedDiscount = sInfo.discount;
         if (typeof sInfo.gst === 'number') storedGst = sInfo.gst;
         if (typeof sInfo.service_charge === 'number') storedServiceCharge = sInfo.service_charge;
+        if (typeof sInfo.ac_charge === 'number') storedAc = sInfo.ac_charge;
         if (typeof sInfo.grand_total === 'number') storedGrandTotal = sInfo.grand_total;
         if (typeof sInfo.split_cash === 'number') storedSplitCash = sInfo.split_cash;
         if (typeof sInfo.split_upi === 'number') storedSplitUpi = sInfo.split_upi;
@@ -199,6 +202,7 @@ export function consolidateOrders(rawOrders: any[]): ConsolidatedBill[] {
       discount: storedDiscount || 0,
       gst,
       service_charge: serviceCharge,
+      ac_charge: storedAc || 0,
       grand_total: grandTotal,
       kot_count: orderGroup.length,
       payment_method: paymentMethod,

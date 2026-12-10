@@ -1,3 +1,5 @@
+import { loadBilling } from '@/lib/billingServer';
+import { acAmount } from '@/lib/billing';
 import { NextResponse, after } from 'next/server';
 import { isStaffAuthorized, isCashierAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
@@ -68,6 +70,7 @@ export async function POST(req: Request) {
       newTableNumber,
       discount,
       serviceCharge,
+      acCharge,
       splitCash,
       table,
       tableToken,
@@ -213,9 +216,12 @@ export async function POST(req: Request) {
         return fail(`Discount above ${STAFF_MAX_DISCOUNT_PCT}% needs owner approval. Ask the owner to log in or apply it.`, 403);
       }
       const net = subtotal - cleanDiscount;
-      const gst = Math.round(net * GST_RATE);
+      // AC hall charge: applied when the owner has it on, unless staff waive it for this bill.
+      const billing = await loadBilling();
+      const cleanAc = acCharge === false ? 0 : acAmount(net, billing);
+      const gst = Math.round((net + cleanAc) * GST_RATE);
       const cleanServiceCharge = Number(serviceCharge) > 0 ? Math.round(net * SERVICE_CHARGE_RATE) : 0;
-      const grandTotal = net + gst + cleanServiceCharge;
+      const grandTotal = net + cleanAc + gst + cleanServiceCharge;
 
       let cleanSplitCash: number | undefined;
       let cleanSplitUpi: number | undefined;
@@ -248,6 +254,7 @@ export async function POST(req: Request) {
             discount: cleanDiscount,
             gst,
             service_charge: cleanServiceCharge,
+            ac_charge: cleanAc,
             grand_total: grandTotal,
             split_cash: cleanSplitCash,
             split_upi: cleanSplitUpi,
@@ -264,7 +271,7 @@ export async function POST(req: Request) {
       }
 
       after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
-      after(() => audit(actor, 'SETTLE', { orderIds: cleanOrderIds, table: dbOrders[0]?.table_number, invoiceNo, method: cleanPaymentMethod, subtotal, discount: cleanDiscount, gst, serviceCharge: cleanServiceCharge, grandTotal, reason: cleanReason || undefined }));
+      after(() => audit(actor, 'SETTLE', { orderIds: cleanOrderIds, table: dbOrders[0]?.table_number, invoiceNo, method: cleanPaymentMethod, subtotal, discount: cleanDiscount, gst, serviceCharge: cleanServiceCharge, acCharge: cleanAc, grandTotal, reason: cleanReason || undefined }));
       return NextResponse.json({ success: true, message: 'Orders updated securely', grandTotal, invoiceNo }, { status: 200 });
     }
 

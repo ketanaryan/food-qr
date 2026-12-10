@@ -4,6 +4,8 @@ import { readState, updateState } from '@/lib/appState';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
+import { loadBilling } from '@/lib/billingServer';
+import { businessDate, businessDayRange } from '@/lib/businessDay';
 import { consolidateOrders, ConsolidatedBill } from '@/lib/orderConsolidation';
 
 
@@ -64,11 +66,10 @@ export async function GET(req: Request) {
     }
 
     const { searchParams } = new URL(req.url);
-    const dateParam = searchParams.get('date') || toLocalDateString(new Date());
+    const dayStartHour = (await loadBilling()).dayStartHour;
+    const dateParam = searchParams.get('date') || businessDate(new Date(), dayStartHour);
 
-    const [y, m, d] = dateParam.split('-').map(Number);
-    const startObj = new Date(Date.UTC(y, m - 1, d) - IST_MS);
-    const endObj = new Date(startObj.getTime() + 24 * 3600 * 1000 - 1);
+    const { start: startObj, end: endObj } = businessDayRange(dateParam, dayStartHour);
 
     // Fetch window with buffer for orders placed right before midnight
     const fetchStart = new Date(startObj.getTime() - 24 * 60 * 60 * 1000);
@@ -200,7 +201,7 @@ export async function POST(req: Request) {
       notes = ''
     } = body;
 
-    const reportDate = date || toLocalDateString(new Date());
+    const reportDate = date || businessDate(new Date(), (await loadBilling()).dayStartHour);
     const expected_cash = Number(opening_float) + Number(system_cash) - Number(cash_drops);
     const variance = Number(physical_cash) - expected_cash;
 

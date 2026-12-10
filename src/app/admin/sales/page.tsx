@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { Download, Calendar, Search, Filter, Moon, Receipt, Printer, AlertTriangle, CheckCircle2, ShieldAlert, FileText, ChevronRight, Calculator, X, RefreshCw } from "lucide-react";
 import toast from "react-hot-toast";
+import { useBilling } from "@/lib/useBilling";
+import { businessDate } from "@/lib/businessDay";
 import { consolidateOrders, ConsolidatedBill } from "@/lib/orderConsolidation";
 
 function toLocalDateString(d: Date): string {
@@ -36,6 +38,7 @@ export default function SalesReport() {
   const [totalUpi, setTotalUpi] = useState(0);
   const [totalOther, setTotalOther] = useState(0);
   const [totalOrders, setTotalOrders] = useState(0);
+  const dayStartHour = useBilling().dayStartHour;
 
   useEffect(() => {
     // Default to current month using local date representation
@@ -165,7 +168,7 @@ export default function SalesReport() {
     if (startDate && endDate) {
       fetchSales();
     }
-  }, [startDate, endDate]);
+  }, [startDate, endDate, dayStartHour]);
 
   const fetchSales = async () => {
     setLoading(true);
@@ -173,10 +176,10 @@ export default function SalesReport() {
     
     // We need to fetch up to the end of the selected end date
     const [sY, sM, sD] = startDate.split('-').map(Number);
-    const startObj = new Date(sY, sM - 1, sD, 0, 0, 0, 0);
+    const startObj = new Date(sY, sM - 1, sD, dayStartHour, 0, 0, 0);
     
     const [eY, eM, eD] = endDate.split('-').map(Number);
-    const endObj = new Date(eY, eM - 1, eD, 23, 59, 59, 999);
+    const endObj = new Date(eY, eM - 1, eD + 1, dayStartHour, 0, 0, -1); // business day ends at the next day's start hour
 
     let data: any[] | null = null;
     let error: any = null;
@@ -342,7 +345,7 @@ export default function SalesReport() {
               <div className="flex items-center gap-2 pt-1 sm:pt-4">
                 <button
                   onClick={() => {
-                    const today = toLocalDateString(new Date());
+                    const today = businessDate(new Date(), dayStartHour);
                     setStartDate(today);
                     setEndDate(today);
                   }}
@@ -352,9 +355,8 @@ export default function SalesReport() {
                 </button>
                 <button
                   onClick={() => {
-                    const yest = new Date();
-                    yest.setDate(yest.getDate() - 1);
-                    const yestStr = toLocalDateString(yest);
+                    const [ty, tm, td] = businessDate(new Date(), dayStartHour).split('-').map(Number);
+                    const yestStr = toLocalDateString(new Date(ty, tm - 1, td - 1));
                     setStartDate(yestStr);
                     setEndDate(yestStr);
                   }}

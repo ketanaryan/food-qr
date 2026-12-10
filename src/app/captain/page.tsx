@@ -1,5 +1,7 @@
 "use client";
 
+import { useBilling } from "@/lib/useBilling";
+import { acAmount } from "@/lib/billing";
 import ApprovalRequests from "@/components/common/ApprovalRequests";
 import { usePayment } from "@/lib/usePayment";
 import { payQrImage, isStaticQr } from "@/lib/payment";
@@ -34,6 +36,7 @@ const TOP_RUNNER_NAMES = ["Mineral Water", "Butter Roti", "Butter Naan / Paratha
 
 export default function CaptainPortal() {
   const pay = usePayment();
+  const billing = useBilling();
   const [orders, setOrders] = useState<any[]>([]);
   const [sections, setSections] = useState<TableSection[]>(DEFAULT_TABLE_SECTIONS);
   const [selectedFloor, setSelectedFloor] = useState<string>("ALL");
@@ -439,9 +442,10 @@ export default function CaptainPortal() {
     try {
       const orderIds = group.orders.map((o: any) => o.id);
       const subtotal = Math.round(group.total || 0);
-      const gst = Math.round(subtotal * 0.05);
+      const acC = acAmount(subtotal, billing);
+      const gst = Math.round((subtotal + acC) * 0.05);
       const serviceCharge = Math.round(subtotal * 0.05);
-      const grandTotal = subtotal + gst + serviceCharge;
+      const grandTotal = subtotal + acC + gst + serviceCharge;
 
       const staffPin = typeof window !== 'undefined' ? (sessionStorage.getItem('wb_station_pin') || '1234') : '1234';
       const res = await fetch('/api/orders/update', {
@@ -1239,9 +1243,10 @@ export default function CaptainPortal() {
             {/* Bill Summary Banner */}
             {(() => {
               const bSub = Math.round(selectedGroup.total || 0);
-              const bGst = Math.round(bSub * 0.05);
+              const bAc = acAmount(bSub, billing);
+              const bGst = Math.round((bSub + bAc) * 0.05);
               const bSc = Math.round(bSub * 0.05);
-              const bTotal = bSub + bGst + bSc;
+              const bTotal = bSub + bAc + bGst + bSc;
               return (
                 <div className="bg-[#F8F6F0] border border-[#E6E0D2] p-3.5 rounded-2xl flex items-center justify-between">
                   <div>
@@ -1252,7 +1257,7 @@ export default function CaptainPortal() {
                   </div>
                   <div className="text-right text-[11px] text-gray-500">
                     <div>Food Subtotal: ₹{bSub}</div>
-                    <div>GST (5%): ₹{bGst} • SC (5%): ₹{bSc}</div>
+                    <div>{bAc > 0 ? `${billing.acLabel}: ₹${bAc} • ` : ''}GST (5%): ₹{bGst} • SC (5%): ₹{bSc}</div>
                     <div className="text-emerald-700 font-bold mt-0.5">Ready for Settlement</div>
                   </div>
                 </div>
@@ -1290,9 +1295,10 @@ export default function CaptainPortal() {
               /* DYNAMIC UPI QR SCAN SUB-VIEW */
               (() => {
                 const bSub = Math.round(selectedGroup.total || 0);
-                const bGst = Math.round(bSub * 0.05);
+                const bAc = acAmount(bSub, billing);
+                const bGst = Math.round((bSub + bAc) * 0.05);
                 const bSc = Math.round(bSub * 0.05);
-                const bTotal = bSub + bGst + bSc;
+                const bTotal = bSub + bAc + bGst + bSc;
                 return (
                   <div className="space-y-3.5 text-center">
                     <div className="p-4 bg-white border-2 border-dashed border-blue-300 rounded-2xl flex flex-col items-center">

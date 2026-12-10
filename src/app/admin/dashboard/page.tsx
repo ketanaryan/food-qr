@@ -1,5 +1,6 @@
 "use client";
 
+import { currentBusinessDayStart } from '@/lib/businessDay';
 import React, { useEffect, useState } from "react";
 import { TrendingUp, Users, DollarSign, Activity, Clock, Receipt, Download } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
@@ -32,8 +33,9 @@ export default function Dashboard() {
     sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
     sevenDaysAgo.setHours(0, 0, 0, 0);
 
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    let dayStartHour = 5;
+    try { const bj = await (await fetch('/api/billing-settings', { cache: 'no-store' })).json(); dayStartHour = bj?.settings?.dayStartHour ?? 5; } catch {}
+    const todayStart = currentBusinessDayStart(dayStartHour);
 
     const ordersRes = await fetch(`/api/orders?status=completed,billing&limit=5000&from=${encodeURIComponent(sevenDaysAgo.toISOString())}`, { cache: 'no-store' });
     const ordersJson = ordersRes.ok ? await ordersRes.json() : null;

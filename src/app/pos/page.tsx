@@ -1,5 +1,7 @@
 "use client";
 
+import { useBilling } from "@/lib/useBilling";
+import { acAmount } from "@/lib/billing";
 import ApprovalRequests from "@/components/common/ApprovalRequests";
 import { usePayment } from "@/lib/usePayment";
 import { payQrImage, isStaticQr } from "@/lib/payment";
@@ -87,6 +89,8 @@ function getSettledOrderFinancials(ord: any) {
 
 export default function PetpoojaPOSPage() {
   const pay = usePayment();
+  const billing = useBilling();
+  const [applyAc, setApplyAc] = useState<boolean>(true);
   // Navigation View: 'tables' (Floor Plan), 'quick_bill' (Takeaway/Delivery), 'live_kots' (Kitchen Monitor), 'register' (Settled Bills)
   const [activeView, setActiveView] = useState<'tables' | 'quick_bill' | 'live_kots' | 'register'>('tables');
   
@@ -493,9 +497,11 @@ export default function PetpoojaPOSPage() {
     : customDiscountAmt;
 
   const discountedSubtotal = Math.max(0, combinedSubtotal - calculatedDiscount);
-  const gst = Math.round(discountedSubtotal * 0.05); // 5% GST (2.5% CGST + 2.5% SGST)
+  const acFull = acAmount(discountedSubtotal, billing);
+  const acCharge = applyAc ? acFull : 0;
+  const gst = Math.round((discountedSubtotal + acCharge) * 0.05); // 5% GST (2.5% CGST + 2.5% SGST), also on AC charge
   const serviceCharge = applyServiceCharge ? Math.round(discountedSubtotal * 0.05) : 0;
-  const grandTotal = discountedSubtotal + gst + serviceCharge;
+  const grandTotal = discountedSubtotal + acCharge + gst + serviceCharge;
 
   // 1. PUNCH KOT (Saves to Kitchen via secure backend API & alerts speech engine)
   const handlePunchKOT = async (autoPrintKOT = true) => {
@@ -594,6 +600,7 @@ export default function PetpoojaPOSPage() {
     }
   ) => {
     setPendingRemoved(orderIds);
+    setApplyAc(true);
     setOrders(prev => {
       const updated = prev.filter(o => o.table_number !== tableNumber);
       if (typeof window !== 'undefined') {
@@ -616,6 +623,7 @@ export default function PetpoojaPOSPage() {
           paymentMethod, 
           customerPhone: customerPhoneNum || customerPhone,
           ...(financials || {}),
+          acCharge: billing.acEnabled ? applyAc : undefined,
           splitCash: splitDetails?.cash,
           splitUpi: splitDetails?.upi
         })
@@ -724,10 +732,11 @@ export default function PetpoojaPOSPage() {
     `).join('');
 
     const netFood = Math.max(0, subTot - discAmt);
-    const cgst = (netFood * 0.025).toFixed(2);
-    const sgst = (netFood * 0.025).toFixed(2);
+    const acAmt = Math.max(0, Math.round(gTotal - netFood - gst - scAmt));
+    const cgst = ((netFood + acAmt) * 0.025).toFixed(2);
+    const sgst = ((netFood + acAmt) * 0.025).toFixed(2);
     const exactTax = Number(cgst) + Number(sgst);
-    const exactSum = netFood + exactTax + scAmt;
+    const exactSum = netFood + acAmt + exactTax + scAmt;
     const roundOff = (gTotal - exactSum).toFixed(2);
     const paidLabel = (payMethod === 'SPLIT' && splitDetails)
       ? `PAID • SPLIT (Cash ₹${splitDetails.cash} + UPI ₹${splitDetails.upi})`
@@ -814,6 +823,7 @@ export default function PetpoojaPOSPage() {
           ${discAmt > 0 ? `<div class="calc-row" style="color:#16a34a; font-weight:bold;"><span>Discount</span><span>-₹${discAmt}</span></div>` : ''}
           <div class="calc-row"><span>CGST (2.5%)</span><span>₹${cgst}</span></div>
           <div class="calc-row"><span>SGST (2.5%)</span><span>₹${sgst}</span></div>
+          ${acAmt > 0 ? `<div class="calc-row"><span>${escapeHtml(billing.acLabel)}</span><span>₹${acAmt}</span></div>` : ''}
           ${scAmt > 0 ? `<div class="calc-row"><span>Service Charge (5%)</span><span>₹${scAmt}</span></div>` : ''}
           ${Number(roundOff) !== 0 ? `<div class="calc-row" style="color:#666;"><span>Round Off</span><span>${roundOff}</span></div>` : ''}
           <div class="divider"></div>
@@ -2083,6 +2093,15 @@ export default function PetpoojaPOSPage() {
                         ))}
                       </div>
 
+                      {billing.acEnabled && (
+                        <div className="flex items-center justify-between pt-1 border-t border-gray-100">
+                          <label className="text-gray-600 flex items-center gap-1.5 cursor-pointer text-[11px]">
+                            <input type="checkbox" checked={applyAc} onChange={e => setApplyAc(e.target.checked)} className="rounded text-gray-900" />
+                            <span>{billing.acLabel}{billing.acMode === 'percent' ? ` (${billing.acValue}%)` : ''}</span>
+                          </label>
+                          <span className="font-mono text-gray-500 text-[11px] shrink-0">₹{acFull}</span>
+                        </div>
+                      )}
                       {/* Service charge toggle */}
                       <div className="flex items-center justify-between pt-1 border-t border-gray-100">
                         <label className="text-gray-600 flex items-center gap-1.5 cursor-pointer text-[11px]">
@@ -2111,6 +2130,12 @@ export default function PetpoojaPOSPage() {
                       <div className="flex items-center justify-between text-emerald-700 font-bold gap-2">
                         <span className="truncate">Discount ({discountPercent > 0 ? `${discountPercent}%` : 'Flat'})</span>
                         <span className="font-mono shrink-0">-₹{calculatedDiscount}</span>
+                      </div>
+                    )}
+                    {acCharge > 0 && (
+                      <div className="flex items-center justify-between text-gray-600 gap-2">
+                        <span className="truncate text-[11px] sm:text-xs">{billing.acLabel}</span>
+                        <span className="font-mono font-bold shrink-0">₹{acCharge}</span>
                       </div>
                     )}
                     <div className="flex items-center justify-between text-gray-600 gap-2">
@@ -2188,6 +2213,7 @@ export default function PetpoojaPOSPage() {
                                 discount: calculatedDiscount,
                                 gst,
                                 serviceCharge,
+                                acCharge,
                                 grandTotal
                               },
                               paymentMethod: 'CASH'
@@ -2209,6 +2235,7 @@ export default function PetpoojaPOSPage() {
                                 discount: calculatedDiscount,
                                 gst,
                                 serviceCharge,
+                                acCharge,
                                 grandTotal
                               },
                               paymentMethod: 'UPI'
@@ -2231,6 +2258,7 @@ export default function PetpoojaPOSPage() {
                                 discount: calculatedDiscount,
                                 gst,
                                 serviceCharge,
+                                acCharge,
                                 grandTotal
                               },
                               paymentMethod: 'SPLIT'
@@ -2693,7 +2721,7 @@ export default function PetpoojaPOSPage() {
                       const net = Math.max(0, sub - disc);
                       const g = waModal.data.gst || Math.round(net * 0.05);
                       const sc = enabled ? Math.round(net * 0.05) : 0;
-                      const newGrand = net + g + sc;
+                      const newGrand = net + (waModal.data.acCharge || 0) + g + sc;
                       setWaModal(prev => ({
                         ...prev,
                         data: {
@@ -2727,7 +2755,7 @@ export default function PetpoojaPOSPage() {
                     const net = Math.max(0, sub - disc);
                     const g = waModal.data.gst || Math.round(net * 0.05);
                     const sc = enabled ? Math.round(net * 0.05) : 0;
-                    const newGrand = net + g + sc;
+                    const newGrand = net + (waModal.data.acCharge || 0) + g + sc;
                     setWaModal(prev => ({
                       ...prev,
                       data: {

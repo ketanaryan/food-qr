@@ -1,4 +1,6 @@
 "use client"
+import { useBilling } from "@/lib/useBilling";
+import { acAmount } from "@/lib/billing";
 import React, { useEffect, useState } from "react"
 import { usePayment } from "@/lib/usePayment";
 import { payQrImage, upiUri } from "@/lib/payment";
@@ -11,6 +13,7 @@ import { QRCode } from "react-qrcode-logo"
 
 export default function OrderTrackingClient({ tableId }: { tableId: string }) {
   const pay = usePayment();
+  const billing = useBilling();
   const [orders, setOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const searchParams = useSearchParams()
@@ -164,13 +167,14 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
   const subtotal = (sInfo && typeof sInfo.subtotal === 'number') ? sInfo.subtotal : rawSubtotal;
   const discount = (sInfo && typeof sInfo.discount === 'number') ? sInfo.discount : 0;
   const netFood = Math.max(0, subtotal - discount);
-  const gst = (sInfo && typeof sInfo.gst === 'number') ? sInfo.gst : Math.round(netFood * 0.05);
+  const acCharge = (sInfo && typeof sInfo.ac_charge === 'number') ? sInfo.ac_charge : (sInfo ? 0 : acAmount(netFood, billing));
+  const gst = (sInfo && typeof sInfo.gst === 'number') ? sInfo.gst : Math.round((netFood + acCharge) * 0.05);
   const serviceCharge = (sInfo && typeof sInfo.service_charge === 'number') 
     ? sInfo.service_charge 
     : (sInfo && sInfo.has_service_charge === false ? 0 : Math.round(netFood * 0.05));
   const grandTotal = (sInfo && typeof sInfo.grand_total === 'number') 
     ? sInfo.grand_total 
-    : Math.max(0, netFood + gst + serviceCharge);
+    : Math.max(0, netFood + acCharge + gst + serviceCharge);
 
   // Flatten items for receipt breakdown, excluding system metadata
   const allReceiptItems: { name: string; qty: number; price: number; isNote?: boolean }[] = [];
@@ -362,6 +366,12 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
               <div className="flex justify-between text-emerald-600 font-medium">
                 <span>Discount</span>
                 <span>-₹{discount}</span>
+              </div>
+            )}
+            {acCharge > 0 && (
+              <div className="flex justify-between">
+                <span>{billing.acLabel}</span>
+                <span>₹{acCharge}</span>
               </div>
             )}
             <div className="flex justify-between">

@@ -1,4 +1,5 @@
 "use client";
+import { useBilling } from "@/lib/useBilling";
 import Link from "next/link";
 
 import React, { useEffect, useState, use } from "react";
@@ -23,6 +24,7 @@ interface BillData {
   cgst: string;
   sgst: string;
   serviceCharge: number;
+  acCharge: number;
   roundOff: string;
   grandTotal: number;
   paymentMethod: string;
@@ -31,6 +33,7 @@ interface BillData {
 }
 
 export default function BillViewer({ params }: { params: Promise<{ ids: string }> }) {
+  const acLabel = useBilling().acLabel;
   const unwrappedParams = use(params);
   const { ids } = unwrappedParams;
 
@@ -76,6 +79,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       let storedDiscount: number | undefined;
       let storedGst: number | undefined;
       let storedServiceCharge: number | undefined;
+      let storedAc = 0;
       let storedGrandTotal: number | undefined;
       let detectedPaymentMethod = "CASH";
       let detectedBillSession = "";
@@ -98,6 +102,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
               if (typeof item.discount === "number") storedDiscount = item.discount;
               if (typeof item.gst === "number") storedGst = item.gst;
               if (typeof item.service_charge === "number") storedServiceCharge = item.service_charge;
+              if (typeof item.ac_charge === "number") storedAc = item.ac_charge;
               if (typeof item.grand_total === "number") storedGrandTotal = item.grand_total;
               if (item.payment_method) detectedPaymentMethod = item.payment_method;
               if (item.bill_session_id) detectedBillSession = item.bill_session_id;
@@ -127,16 +132,16 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       const finalSub = storedSubtotal !== undefined ? storedSubtotal : calculatedSubtotal;
       const discount = storedDiscount || 0;
       const netFood = Math.max(0, finalSub - discount);
-      const cgst = (netFood * 0.025).toFixed(2);
-      const sgst = (netFood * 0.025).toFixed(2);
+      const cgst = ((netFood + storedAc) * 0.025).toFixed(2);
+      const sgst = ((netFood + storedAc) * 0.025).toFixed(2);
       const exactTax = Number(cgst) + Number(sgst);
       const serviceCharge =
         storedServiceCharge !== undefined ? storedServiceCharge : Math.round(netFood * 0.05);
       const grandTotal =
         storedGrandTotal !== undefined
           ? storedGrandTotal
-          : Math.round(netFood + exactTax + serviceCharge);
-      const exactSum = netFood + exactTax + serviceCharge;
+          : Math.round(netFood + storedAc + exactTax + serviceCharge);
+      const exactSum = netFood + storedAc + exactTax + serviceCharge;
       const roundOff = (grandTotal - exactSum).toFixed(2);
 
       const bill: BillData = {
@@ -150,6 +155,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
         cgst,
         sgst,
         serviceCharge,
+        acCharge: storedAc,
         roundOff,
         grandTotal,
         paymentMethod: detectedPaymentMethod,
@@ -176,7 +182,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
     // Calculate proportionate height so there is NO awkward blank void
     const headerHeight = 44;
     const itemTableHeight = Math.max(14, bill.items.length * 6.5 + 8);
-    const totalsBoxHeight = 32 + (bill.discount > 0 ? 4 : 0) + (bill.serviceCharge > 0 ? 4 : 0);
+    const totalsBoxHeight = 32 + (bill.discount > 0 ? 4 : 0) + (bill.serviceCharge > 0 ? 4 : 0) + (bill.acCharge > 0 ? 4 : 0);
     const footerHeight = 26;
     const dynamicPageHeight = Math.max(125, Math.ceil(headerHeight + itemTableHeight + totalsBoxHeight + footerHeight + 10));
 
@@ -301,6 +307,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       22 +
       (bill.discount > 0 ? 3.5 : 0) +
       (bill.serviceCharge > 0 ? 3.5 : 0) +
+      (bill.acCharge > 0 ? 3.5 : 0) +
       (Math.abs(Number(bill.roundOff)) >= 0.01 ? 3.5 : 0);
 
     // Box container for Totals
@@ -323,6 +330,12 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       doc.text("Discount:", 8, curY);
       doc.text(`-₹${bill.discount}`, 72, curY, { align: "right" });
       doc.setTextColor(60, 60, 60);
+      curY += 3.5;
+    }
+
+    if (bill.acCharge > 0) {
+      doc.text(`${acLabel}:`, 8, curY);
+      doc.text(`₹${bill.acCharge}`, 72, curY, { align: "right" });
       curY += 3.5;
     }
 
@@ -608,6 +621,13 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
               <div className="flex justify-between text-emerald-600 font-medium">
                 <span>Special Discount</span>
                 <span>-₹{billData.discount}</span>
+              </div>
+            )}
+
+            {billData.acCharge > 0 && (
+              <div className="flex justify-between text-stone-600">
+                <span>{acLabel}</span>
+                <span>₹{billData.acCharge}</span>
               </div>
             )}
 

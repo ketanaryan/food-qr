@@ -10,6 +10,8 @@ import NavBar from "@/components/common/NavBar"
 import jsPDF from "jspdf"
 import autoTable from "jspdf-autotable"
 import { TableSection, DEFAULT_TABLE_SECTIONS, extractAllTableNumbers } from "@/lib/tableConfig"
+import { useBilling } from "@/lib/useBilling"
+import { acAmount } from "@/lib/billing"
 import { openWhatsApp, formatBillWhatsAppMessage } from "@/lib/whatsapp"
 
 function escapeHtml(str: any): string {
@@ -23,6 +25,8 @@ function escapeHtml(str: any): string {
 
 export default function CashierDashboard() {
   const pay = usePayment();
+  const billing = useBilling();
+  const [acWaived, setAcWaived] = useState<{ [table: string]: boolean }>({});
   const [orders, setOrders] = useState<any[]>([])
   const [sections, setSections] = useState<TableSection[]>(DEFAULT_TABLE_SECTIONS)
   const [activeTab, setActiveTab] = useState<'bills' | 'map'>('bills')
@@ -214,7 +218,7 @@ export default function CashierDashboard() {
     orderIds: number[], 
     paymentMethod: 'CASH' | 'UPI' | 'SPLIT', 
     customerPhone?: string,
-    financials?: { subtotal?: number; gst?: number; serviceCharge?: number; grandTotal?: number },
+    financials?: { subtotal?: number; gst?: number; serviceCharge?: number; grandTotal?: number; acCharge?: boolean },
     splitDetails?: { cash: number; upi: number }
   ) => {
     const prevOrders = [...orders];
@@ -299,10 +303,11 @@ export default function CashierDashboard() {
     `).join('');
 
     // Tax breakdown: CGST 2.5% + SGST 2.5%
-    const cgst = (subtotal * 0.025).toFixed(2);
-    const sgst = (subtotal * 0.025).toFixed(2);
+    const acAmt = Math.max(0, Math.round(grandTotal - subtotal - gst - (serviceCharge || 0)));
+    const cgst = ((subtotal + acAmt) * 0.025).toFixed(2);
+    const sgst = ((subtotal + acAmt) * 0.025).toFixed(2);
     const exactTax = Number(cgst) + Number(sgst);
-    const exactSum = subtotal + exactTax + (serviceCharge || 0);
+    const exactSum = subtotal + acAmt + exactTax + (serviceCharge || 0);
     const roundOff = (grandTotal - exactSum).toFixed(2);
 
     // Payment display
@@ -469,6 +474,11 @@ export default function CashierDashboard() {
             <span>Subtotal</span>
             <span>₹${subtotal}</span>
           </div>
+          ${acAmt > 0 ? `
+          <div class="calc-row">
+            <span>${escapeHtml(billing.acLabel)}</span>
+            <span>₹${acAmt}</span>
+          </div>` : ''}
           <div class="calc-row">
             <span>CGST (2.5%)</span>
             <span>₹${cgst}</span>
@@ -848,7 +858,7 @@ export default function CashierDashboard() {
       groupOrders.map((o:any)=>o.id), 
       waModal.paymentMethod, 
       cleanPhone,
-      { subtotal, gst, serviceCharge, grandTotal },
+      { subtotal, gst, serviceCharge, grandTotal, acCharge: billing.acEnabled ? (waModal.data?.acCharge || 0) > 0 : undefined },
       splitObj
     );
     
@@ -871,7 +881,7 @@ export default function CashierDashboard() {
       groupOrders.map((o:any)=>o.id), 
       waModal.paymentMethod,
       undefined,
-      { subtotal, gst, serviceCharge, grandTotal },
+      { subtotal, gst, serviceCharge, grandTotal, acCharge: billing.acEnabled ? (waModal.data?.acCharge || 0) > 0 : undefined },
       splitObj
     );
     setWaModal({ isOpen: false, data: null, paymentMethod: null });
@@ -1113,9 +1123,11 @@ export default function CashierDashboard() {
               {(() => {
                 const isScDisabled = !!tableServiceChargeDisabled[group.table];
                 const subtotal = group.total;
-                const gst = Math.round(subtotal * 0.05);
+                const ac = acWaived[group.table] ? 0 : acAmount(subtotal, billing);
+                const acFlag = billing.acEnabled ? ac > 0 : undefined;
+                const gst = Math.round((subtotal + ac) * 0.05);
                 const serviceCharge = isScDisabled ? 0 : Math.round(subtotal * 0.05);
-                const grandTotal = subtotal + gst + serviceCharge;
+                const grandTotal = subtotal + ac + gst + serviceCharge;
 
                 return (
                   <>
@@ -1124,6 +1136,19 @@ export default function CashierDashboard() {
                         <span>Subtotal</span>
                         <span>₹{subtotal}</span>
                       </div>
+                      {billing.acEnabled && (
+                        <div className="flex items-center justify-between font-medium opacity-90 py-0.5">
+                          <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                            <input type="checkbox" checked={!acWaived[group.table]}
+                              onChange={(e) => setAcWaived(prev => ({ ...prev, [group.table]: !e.target.checked }))}
+                              className="rounded accent-blue-600 w-3.5 h-3.5" />
+                            <span>{billing.acLabel}{billing.acMode === 'percent' ? ` (${billing.acValue}%)` : ''}</span>
+                          </label>
+                          <span className={acWaived[group.table] ? "line-through text-gray-400" : ""}>
+                            ₹{acWaived[group.table] ? acAmount(subtotal, billing) : ac}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between font-medium opacity-80">
                         <span>GST (5%)</span>
                         <span>₹{gst}</span>
@@ -1175,7 +1200,7 @@ export default function CashierDashboard() {
                               group.orders.map((o:any)=>o.id), 
                               'CASH',
                               undefined,
-                              { subtotal, gst, serviceCharge, grandTotal }
+                              { subtotal, gst, serviceCharge, grandTotal, acCharge: acFlag }
                             );
                           }}
                           className="flex-1 flex items-center justify-center gap-1.5 bg-emerald-700 text-white font-bold py-2.5 rounded-xl hover:bg-emerald-800 transition active:scale-95 text-xs shadow-xs"
@@ -1188,14 +1213,14 @@ export default function CashierDashboard() {
                         <button 
                           onClick={() => {
                             setCashTendered(grandTotal);
-                            setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal }, paymentMethod: 'CASH' });
+                            setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal, acCharge: ac }, paymentMethod: 'CASH' });
                           }}
                           className="flex items-center justify-center gap-1 bg-blue-600 text-white font-bold py-2 rounded-xl hover:bg-blue-700 transition active:scale-95 text-xs shadow-xs"
                         >
                           💵 Cash
                         </button>
                         <button 
-                          onClick={() => setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal }, paymentMethod: 'UPI' })}
+                          onClick={() => setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal, acCharge: ac }, paymentMethod: 'UPI' })}
                           className="flex items-center justify-center gap-1 bg-purple-600 text-white font-bold py-2 rounded-xl hover:bg-purple-700 transition active:scale-95 text-xs shadow-xs"
                         >
                           📱 UPI QR
@@ -1203,7 +1228,7 @@ export default function CashierDashboard() {
                         <button 
                           onClick={() => {
                             setSplitCashAmt(Math.round(grandTotal / 2));
-                            setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal }, paymentMethod: 'SPLIT' });
+                            setWaModal({ isOpen: true, data: { tableNumber: group.table, groupOrders: group.orders, subtotal, gst, serviceCharge, grandTotal, acCharge: ac }, paymentMethod: 'SPLIT' });
                           }}
                           className="flex items-center justify-center gap-1 bg-indigo-600 text-white font-bold py-2 rounded-xl hover:bg-indigo-700 transition active:scale-95 text-xs shadow-xs"
                         >
@@ -1253,9 +1278,9 @@ export default function CashierDashboard() {
                     onChange={(e) => {
                       const enabled = e.target.checked;
                       const sub = waModal.data?.subtotal || 0;
-                      const g = waModal.data?.gst || Math.round(sub * 0.05);
+                      const g = waModal.data?.gst ?? Math.round(sub * 0.05);
                       const sc = enabled ? Math.round(sub * 0.05) : 0;
-                      const newGrand = sub + g + sc;
+                      const newGrand = sub + (waModal.data?.acCharge || 0) + g + sc;
                       setWaModal(prev => ({
                         ...prev,
                         data: {
@@ -1275,9 +1300,9 @@ export default function CashierDashboard() {
                     const currentlyOn = (waModal.data?.serviceCharge || 0) > 0;
                     const enabled = !currentlyOn;
                     const sub = waModal.data?.subtotal || 0;
-                    const g = waModal.data?.gst || Math.round(sub * 0.05);
+                    const g = waModal.data?.gst ?? Math.round(sub * 0.05);
                     const sc = enabled ? Math.round(sub * 0.05) : 0;
-                    const newGrand = sub + g + sc;
+                    const newGrand = sub + (waModal.data?.acCharge || 0) + g + sc;
                     setWaModal(prev => ({
                       ...prev,
                       data: {
@@ -1394,7 +1419,7 @@ export default function CashierDashboard() {
                       groupOrders.map((o:any)=>o.id), 
                       waModal.paymentMethod || 'CASH',
                       undefined,
-                      { subtotal, gst, serviceCharge, grandTotal },
+                      { subtotal, gst, serviceCharge, grandTotal, acCharge: billing.acEnabled ? (waModal.data?.acCharge || 0) > 0 : undefined },
                       splitObj
                     );
                     setWaModal({ isOpen: false, data: null, paymentMethod: null });
