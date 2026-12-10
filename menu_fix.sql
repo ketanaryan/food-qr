@@ -16,3 +16,9 @@ do $$ begin
     alter table public.menu alter column id set default nextval('menu_id_seq');
   end if;
 end $$;
+
+-- Fix items that were saved as veg by mistake (chicken/mutton/egg/fish etc.):
+update public.menu set is_veg = false
+ where coalesce(is_veg, true) = true
+   and (name ~* 'chicken|mutton|murg|egg|anda|fish|prawn|crab|lamb|keema|pomfret|surmai|bombil|seafood|non[ -]?veg|meat'
+     or coalesce(category, section, '') ~* 'non[ -]?veg|chicken|meat|sea|gavathi');

@@ -6,10 +6,8 @@ import { DEFAULT_MENU_ITEMS } from '@/lib/defaultMenu';
  * hides, new rows are added). Legacy sample rows without an `is_available` column
  * value are ignored so they can never replace or misprice the real menu.
  */
-const NON_VEG_RE = /chicken|mutton|murg|egg|anda|fish|prawn|crab|lamb|keema|pomfret|surmai|bombil|seafood|non[\s-]?veg|meat|biryani \(non/i;
-export function inferIsVeg(name: string, category: string): boolean {
-  return !NON_VEG_RE.test(`${name} ${category}`);
-}
+import { inferIsVeg } from '@/lib/inferVeg';
+export { inferIsVeg };
 
 export function mergeMenu(dbRows: any[] | null | undefined): any[] {
   const base: any[] = DEFAULT_MENU_ITEMS.map((i: any) => ({ ...i }));
@@ -36,6 +34,8 @@ export function mergeMenu(dbRows: any[] | null | undefined): any[] {
       imageUrl: row.image_url || row.image || undefined,
       is_available: row.is_available,
     };
+    // Safety net: a mistakenly 'veg' row whose name is plainly non-veg is treated as non-veg
+    if (norm.isVeg === true && !inferIsVeg(name, '') && !/\bveg\b/i.test(name.replace(/non[\s-]?veg/i, ''))) norm.isVeg = false;
     const idx = byId.get(norm.id) ?? byName.get(name.toLowerCase());
     if (idx !== undefined) {
       const cur = base[idx];

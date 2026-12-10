@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { inferIsVeg } from "@/lib/inferVeg";
 import { Plus, Trash2, Edit2, Image as ImageIcon, Save, X, Search, CheckCircle2, XCircle, Tag, Utensils } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
 
@@ -85,7 +86,7 @@ export default function MenuBuilder() {
       ...formData,
       section: finalSection,
       is_available: formData.is_available ?? true,
-      is_veg: formData.is_veg ?? true,
+      is_veg: formData.is_veg ?? inferIsVeg(String(formData.name || ''), String(finalSection || '')),
     };
 
     try {
@@ -316,7 +317,7 @@ export default function MenuBuilder() {
                   <div>
                     <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Food Type</label>
                     <select
-                      value={formData.is_veg === false ? "nonveg" : "veg"}
+                      value={(formData.is_veg ?? inferIsVeg(String(formData.name || ""), String(formData.section || ""))) ? "veg" : "nonveg"}
                       onChange={e => setFormData({ ...formData, is_veg: e.target.value === "veg" })}
                       className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold text-gray-800 focus:border-amber-500 outline-none bg-white"
                     >
