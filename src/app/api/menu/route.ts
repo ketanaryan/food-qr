@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { DEFAULT_MENU_ITEMS } from '@/lib/defaultMenu';
+import { mergeMenu } from '@/lib/menuSource';
 import { runWithFastTimeout } from '@/lib/supabaseBreaker';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
 
@@ -7,11 +8,9 @@ import { getSupabaseAdmin } from '@/lib/serverSupabase';
 export async function GET() {
   const menu = await runWithFastTimeout(
     async () => {
-      const { data, error } = await getSupabaseAdmin().from('menu').select('*').eq('is_available', true);
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data;
-      }
-      return DEFAULT_MENU_ITEMS;
+      const { data, error } = await getSupabaseAdmin().from('menu').select('*');
+      if (error) return DEFAULT_MENU_ITEMS;
+      return mergeMenu(data).filter((i: any) => i.is_available !== false);
     },
     () => DEFAULT_MENU_ITEMS,
     600

@@ -5,7 +5,7 @@ import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { verifyTableToken, billSig } from '@/lib/security';
 import { depleteStockForOrderItems, mutateInventory } from '@/lib/inventoryStore';
 import { broadcastPing } from '@/lib/live';
-import { DEFAULT_MENU_ITEMS } from '@/lib/defaultMenu';
+import { mergeMenu } from '@/lib/menuSource';
 import { withTimeout } from '@/lib/supabaseBreaker';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { getClientIp } from '@/lib/env';
@@ -37,7 +37,7 @@ async function getMenuItems(): Promise<any[]> {
   const supabase = getSupabaseAdmin();
   const { data, error } = await withTimeout(() => supabase.from('menu').select('*'), 8000);
   if (error) throw new Error(`Menu lookup failed: ${error.message}`);
-  const items = data && data.length > 0 ? (data as any[]) : DEFAULT_MENU_ITEMS;
+  const items = mergeMenu(data as any[]);
   menuCache = { at: Date.now(), items };
   return items;
 }
