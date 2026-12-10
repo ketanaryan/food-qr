@@ -27,18 +27,8 @@ const DEFAULT_CAPTAINS = [
   "Suresh (Captain)"
 ];
 
-const TOP_RUNNERS = [
-  { name: "Mineral Water", keyword: "water", price: 20, cat: "Beverages", isVeg: true },
-  { name: "Butter Roti", keyword: "butter roti", price: 30, cat: "Breads", isVeg: true },
-  { name: "Butter Naan", keyword: "butter naan", price: 50, cat: "Breads", isVeg: true },
-  { name: "Dal Tadka", keyword: "dal tadka", price: 180, cat: "Main Course", isVeg: true },
-  { name: "Paneer Butter Masala", keyword: "paneer butter", price: 260, cat: "Main Course", isVeg: true },
-  { name: "Jeera Rice", keyword: "jeera rice", price: 150, cat: "Rice", isVeg: true },
-  { name: "Chicken Biryani", keyword: "chicken biryani", price: 340, cat: "Biryani (Non Veg)", isVeg: false },
-  { name: "Chicken Chilly", keyword: "chicken chilly", price: 280, cat: "Chinese Starter Non Veg", isVeg: false },
-  { name: "Masala Papad", keyword: "papad", price: 40, cat: "Starters", isVeg: true },
-  { name: "Gulab Jamun", keyword: "jamun", price: 60, cat: "Dessert", isVeg: true },
-];
+// Quick-add favourites: resolved against the live menu by exact name so price/veg tag are always real
+const TOP_RUNNER_NAMES = ["Mineral Water", "Butter Roti", "Butter Naan / Paratha / Kulcha", "Dal Tadka", "Paneer Butter Masala", "Jeera Rice (Full)", "Chicken Biryani", "Chicken Chilly", "Masala Papad", "Gulab Jamun"];
 
 export default function CaptainPortal() {
   const [orders, setOrders] = useState<any[]>([]);
@@ -539,26 +529,26 @@ export default function CaptainPortal() {
   return (
     <StationSecurityGuard stationName="Captain / Waiter App" stationRole="Waiters & Floor Stewards">
       <ApprovalRequests />
-      <div className="min-h-screen bg-gray-100 flex flex-col">
+      <div className="min-h-screen bg-gray-100 flex flex-col overflow-x-hidden w-full max-w-full">
         {/* Top Header Bar */}
-        <div className="bg-[#1E1B16] text-white sticky top-0 z-40 px-4 py-3 shadow-md flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-zinc-800 text-white flex items-center justify-center font-bold text-lg shadow-xs border border-zinc-700">
+        <div className="bg-[#1E1B16] text-white sticky top-0 z-40 px-3 sm:px-4 py-2.5 sm:py-3 shadow-md flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="hidden min-[380px]:flex shrink-0 w-10 h-10 rounded-xl bg-zinc-800 text-white flex items-center justify-center font-bold text-lg shadow-xs border border-zinc-700">
               <ChefHat size={20} strokeWidth={1.75} />
             </div>
-            <div>
-              <h1 className="font-playfair font-bold text-base tracking-wide flex items-center gap-2">
-                Captain Portal
+            <div className="min-w-0">
+              <h1 className="font-playfair font-bold text-sm sm:text-base tracking-wide flex items-center gap-1.5 whitespace-nowrap">
+                Captain
                 <span className="text-[10px] bg-green-500/20 text-green-400 border border-green-500/30 px-2 py-0.5 rounded-full font-sans font-bold">
                   LIVE
                 </span>
               </h1>
-              <p className="text-[11px] text-gray-400">Hotel White Bliss • Waiter POS</p>
+              <p className="hidden sm:block text-[11px] text-gray-400">Hotel White Bliss • Waiter POS</p>
             </div>
           </div>
 
           {/* Captain Selector & Lock Station */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
             <select
               value={selectedCaptain}
               onChange={e => {
@@ -569,7 +559,7 @@ export default function CaptainPortal() {
                 }
                 toast.success(`Active Captain: ${val}`, { icon: "👤" });
               }}
-              className="bg-white/10 text-white text-xs font-bold py-1.5 px-3 rounded-xl border border-white/20 focus:outline-none focus:ring-1 focus:ring-[#A18D6D] cursor-pointer"
+              className="min-w-0 max-w-[140px] sm:max-w-none truncate bg-white/10 text-white text-xs font-bold py-1.5 px-2 sm:px-3 rounded-xl border border-white/20 focus:outline-none focus:ring-1 focus:ring-[#A18D6D] cursor-pointer"
             >
               {captainsList.map(c => (
                 <option key={c} value={c} className="bg-gray-900 text-white">
@@ -580,7 +570,7 @@ export default function CaptainPortal() {
 
             <button
               onClick={() => lockCurrentStation()}
-              className="flex items-center gap-1 py-1.5 px-2.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-bold transition active:scale-95"
+              className="shrink-0 flex items-center gap-1 py-1.5 px-2.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-xl text-xs font-bold transition active:scale-95"
               title="Lock tablet station immediately"
             >
               <Lock size={13} />
@@ -913,12 +903,12 @@ export default function CaptainPortal() {
               </div>
 
               {/* Veg / Non-Veg Quick Switcher Bar */}
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <div className="flex items-center p-1 bg-white border border-gray-200 rounded-2xl shadow-2xs">
+              <div className="flex items-center justify-between gap-2 pt-0.5 min-w-0">
+                <div className="flex items-center p-1 min-w-0 bg-white border border-gray-200 rounded-2xl shadow-2xs">
                   <button
                     type="button"
                     onClick={() => setVegFilter("ALL")}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
                       vegFilter === "ALL"
                         ? "bg-gray-900 text-white shadow-xs"
                         : "text-gray-600 hover:text-gray-900 hover:bg-gray-50"
@@ -929,30 +919,30 @@ export default function CaptainPortal() {
                   <button
                     type="button"
                     onClick={() => setVegFilter("VEG")}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 whitespace-nowrap ${
                       vegFilter === "VEG"
                         ? "bg-emerald-600 text-white shadow-xs"
                         : "text-emerald-700 hover:bg-emerald-50"
                     }`}
                   >
                     <span className="w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-emerald-200"></span>
-                    Veg Only 🟢
+                    Veg
                   </button>
                   <button
                     type="button"
                     onClick={() => setVegFilter("NON_VEG")}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 whitespace-nowrap ${
                       vegFilter === "NON_VEG"
                         ? "bg-rose-600 text-white shadow-xs"
                         : "text-rose-700 hover:bg-rose-50"
                     }`}
                   >
                     <span className="w-2 h-2 rounded-full bg-rose-400 ring-2 ring-rose-200"></span>
-                    Non-Veg 🔴
+                    Non-Veg
                   </button>
                 </div>
 
-                <div className="text-[11px] font-bold text-gray-500 bg-white border border-gray-200 px-2.5 py-1.5 rounded-xl shadow-2xs shrink-0">
+                <div className="text-[11px] font-bold text-gray-500 bg-white border border-gray-200 px-2 py-1.5 rounded-xl shadow-2xs shrink-0 whitespace-nowrap">
                   <strong className="text-gray-900">{filteredMenuItems.length}</strong> dishes
                 </div>
               </div>
@@ -964,28 +954,22 @@ export default function CaptainPortal() {
                   <span className="text-[10px] text-gray-400">1-Tap Fast Add</span>
                 </div>
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 no-scrollbar">
-                  {TOP_RUNNERS.filter(r => vegFilter === "ALL" || (vegFilter === "VEG" ? r.isVeg : !r.isVeg)).map(runner => (
+                  {TOP_RUNNER_NAMES.map(n => menuItems.find((m: any) => String(m.name).toLowerCase() === n.toLowerCase())).filter((m: any) => m && (vegFilter === "ALL" || (vegFilter === "VEG" ? m.isVeg : !m.isVeg))).map((match: any) => (
                     <button
-                      key={runner.name}
+                      key={match.id}
                       type="button"
                       onClick={() => {
                         if (typeof window !== 'undefined' && 'vibrate' in navigator) {
                           navigator.vibrate(15);
                         }
-                        const match = menuItems.find(m => m.name.toLowerCase().includes(runner.keyword.toLowerCase()));
-                        if (match) {
-                          addToCart(match);
-                          toast.success(`+1 ${match.name}`, { duration: 1000, icon: '⚡' });
-                        } else {
-                          addToCart({ id: `quick_${runner.keyword}`, name: runner.name, price: runner.price, category: runner.cat });
-                          toast.success(`+1 ${runner.name}`, { duration: 1000, icon: '⚡' });
-                        }
+                        addToCart(match);
+                        toast.success(`+1 ${match.name}`, { duration: 1000, icon: '⚡' });
                       }}
                       className="shrink-0 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold transition active:scale-95 flex items-center gap-1.5 shadow-2xs"
                     >
-                      <span className={`w-2 h-2 rounded-full ${runner.isVeg ? "bg-emerald-500" : "bg-rose-500"}`}></span>
-                      <span>{runner.name}</span>
-                      <span className="text-[10px] bg-amber-200/80 px-1.5 py-0.5 rounded-md font-mono text-amber-950">₹{runner.price}</span>
+                      <span className={`w-2 h-2 rounded-full ${match.isVeg ? "bg-emerald-500" : "bg-rose-500"}`}></span>
+                      <span className="whitespace-nowrap">{match.name}</span>
+                      <span className="text-[10px] bg-amber-200/80 px-1.5 py-0.5 rounded-md font-mono text-amber-950">₹{match.price}</span>
                     </button>
                   ))}
                 </div>
