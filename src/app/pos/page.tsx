@@ -133,6 +133,7 @@ export default function PetpoojaPOSPage() {
 
   // Modals
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
+  const [isTablePickerOpen, setIsTablePickerOpen] = useState(false);
   const [targetShiftTable, setTargetShiftTable] = useState("");
 
   const [waModal, setWaModal] = useState<{
@@ -1783,14 +1784,22 @@ export default function PetpoojaPOSPage() {
               <div className={`${mobilePunchView === 'cart' ? 'flex' : 'hidden'} lg:flex flex-1 w-full lg:w-[380px] xl:w-[420px] max-w-full flex-col bg-white border-t lg:border-t-0 shadow-lg min-h-0 h-full overflow-hidden`}>
                 
                 {/* Desktop Ticket Header */}
-                <div className="p-3 bg-[#1E1B16] text-white space-y-2 shrink-0">
+                <div className="p-3 bg-[#1E1B16] text-white space-y-2 shrink-0 relative">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <span className="text-base sm:text-lg font-black font-mono text-[#A18D6D]">
-                        {selectedTable?.startsWith("Takeaway") || selectedTable?.startsWith("Swiggy") || selectedTable?.startsWith("Zomato") 
-                          ? selectedTable 
-                          : `TABLE ${selectedTable}`}
-                      </span>
+                      {/* Tap the table name to jump to another table without going back (cart is kept) */}
+                      <button
+                        onClick={() => setIsTablePickerOpen(o => !o)}
+                        className="flex items-center gap-1.5 text-base sm:text-lg font-black font-mono text-[#A18D6D] hover:text-[#e8d5b5] bg-white/5 hover:bg-white/10 rounded-lg px-2 py-0.5 transition"
+                        title="Switch table"
+                      >
+                        <span>
+                          {selectedTable?.startsWith("Takeaway") || selectedTable?.startsWith("Swiggy") || selectedTable?.startsWith("Zomato") 
+                            ? selectedTable 
+                            : `TABLE ${selectedTable}`}
+                        </span>
+                        <span className="text-[10px] font-sans font-bold text-gray-300">⇄ Switch ▾</span>
+                      </button>
                       {activeGroup && (
                         <span className="text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded">
                           ₹{activeGroup.total} Running
@@ -1820,6 +1829,43 @@ export default function PetpoojaPOSPage() {
                       </button>
                     </div>
                   </div>
+
+                  {isTablePickerOpen && (
+                    <div className="absolute left-2 right-2 top-full mt-1 z-40 rounded-2xl bg-white text-gray-900 shadow-2xl border border-gray-200 p-3">
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs font-black">Switch to table <span className="font-medium text-gray-500">(items in your cart move with you)</span></span>
+                        <button onClick={() => setIsTablePickerOpen(false)} className="text-gray-400 hover:text-gray-700 text-sm font-black px-1">✕</button>
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5 max-h-56 overflow-y-auto">
+                        {tablesList.map(t => (
+                          <button
+                            key={t.tableNumber}
+                            onClick={() => {
+                              setIsTablePickerOpen(false);
+                              if (t.tableNumber !== selectedTable) {
+                                setSelectedTable(t.tableNumber);
+                                toast.success(`Table ${t.tableNumber}${cartItemCount > 0 ? ' — cart kept' : ''}`, { duration: 1500 });
+                              }
+                            }}
+                            className={`rounded-lg py-2 text-xs font-black border-2 transition active:scale-95 ${
+                              t.tableNumber === selectedTable ? 'border-[#1E1B16] bg-[#1E1B16] text-white' :
+                              t.status === 'FREE' ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100' :
+                              t.status === 'BILLING' ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' :
+                              'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                            }`}
+                            title={t.status === 'FREE' ? 'Free' : t.status === 'BILLING' ? 'Bill requested' : 'Running'}
+                          >
+                            {t.tableNumber}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex gap-3 mt-2 text-[10px] font-bold text-gray-500">
+                        <span><span className="inline-block w-2 h-2 rounded-full bg-emerald-400 mr-1" />Free</span>
+                        <span><span className="inline-block w-2 h-2 rounded-full bg-blue-400 mr-1" />Running</span>
+                        <span><span className="inline-block w-2 h-2 rounded-full bg-amber-400 mr-1" />Bill</span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Mobile Shortcut to add more dishes or Print Bill */}
                   <div className="lg:hidden flex justify-between items-center pt-1.5 border-t border-white/10 gap-2">
