@@ -94,6 +94,7 @@ export async function POST(req: Request) {
 
     let totalAmount = 0;
     const validatedItems: any[] = [];
+    const unavailableNames: string[] = [];
 
     for (const item of items) {
       if (typeof item !== 'object' || !item.id) continue;
@@ -113,6 +114,10 @@ export async function POST(req: Request) {
         String(m.id) === String(item.id) ||
         (item.name && String(m.name || '').toLowerCase().trim() === String(item.name).toLowerCase().trim())
       );
+      if (menuDbItem && menuDbItem.is_available === false) {
+        unavailableNames.push(String(menuDbItem.name));
+        continue;
+      }
       if (menuDbItem) {
         totalAmount += Number(menuDbItem.price) * qty;
         validatedItems.push({
@@ -134,6 +139,13 @@ export async function POST(req: Request) {
           price: customPrice,
         });
       }
+    }
+
+    if (unavailableNames.length > 0) {
+      return NextResponse.json({ success: false, message: `${Array.from(new Set(unavailableNames)).join(', ')} is currently unavailable. Please remove it and order again.` }, { status: 409 });
+    }
+    if (!isStaff && totalAmount > 20000) {
+      return NextResponse.json({ success: false, message: 'Order value too high for self-ordering. Please call the staff.' }, { status: 400 });
     }
 
     if (!validatedItems.some(i => i.id !== 'NOTE')) {

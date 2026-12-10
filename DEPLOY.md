@@ -14,7 +14,7 @@ all live in Supabase.
 ## 2. Vercel
 1. Project Settings -> Environment Variables (Production): every key in `.env.example`
    (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TABLE_SECRET_KEY`, 4-digit `STAFF_PIN`,
-   `OWNER_EMAIL`, `OWNER_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, optional `STAFF_PIN`). Use NEW values.
+   `OWNER_EMAIL`, `OWNER_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `CASHIER_PIN` = 4-digit PIN of the cashier/POS counter; only devices unlocked with it can settle bills). Use NEW values.
    Skip `DATA_DIR` (not used on Vercel).
 2. Settings -> Functions -> **Function Region**: pick the region closest to your Supabase project
    (this is the single biggest speed factor: it keeps app<->database round trips to a few ms).

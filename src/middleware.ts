@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { isStaffAuthorized, getStaffSessionToken, STAFF_SESSION_SECONDS } from '@/lib/staffAuth';
+import { isStaffAuthorized, getStaffSessionToken, STAFF_SESSION_SECONDS, hasCashierSession, getCashierSessionToken } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
 export async function middleware(req: NextRequest) {
@@ -83,6 +83,15 @@ export async function middleware(req: NextRequest) {
         maxAge: STAFF_SESSION_SECONDS, // 30 days, renewed on every visit
         path: '/'
       });
+      if (await hasCashierSession(req)) {
+        response.cookies.set('cashier_session', await getCashierSessionToken(), {
+          httpOnly: true,
+          secure: process.env.NODE_ENV === 'production' && !req.nextUrl.hostname.includes('localhost') && !req.nextUrl.hostname.includes('127.0.0.1'),
+          sameSite: 'lax',
+          maxAge: STAFF_SESSION_SECONDS,
+          path: '/'
+        });
+      }
       return applySecurityHeaders(response);
     }
 

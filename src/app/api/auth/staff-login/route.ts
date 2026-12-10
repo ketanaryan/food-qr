@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { getStaffSessionToken, isValidStaffPasscode, STAFF_SESSION_SECONDS } from '@/lib/staffAuth';
+import { getStaffSessionToken, isValidStaffPasscode, STAFF_SESSION_SECONDS, getCashierPin, getCashierSessionToken, getExpectedCredentials } from '@/lib/staffAuth';
+import { timingSafeEqualStr } from '@/lib/ownerAuth';
 import { getExpectedOwnerCredentials, checkRateLimit, recordFailedAttempt, resetLoginAttempts } from '@/lib/ownerAuth';
 import { getClientIp } from '@/lib/env';
 
@@ -25,7 +26,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { allowedPasswords } = getExpectedOwnerCredentials();
-    if (!isValidStaffPasscode(input, allowedPasswords)) {
+    const cashierPin = getCashierPin();
+    if (!isValidStaffPasscode(input, [...allowedPasswords, ...(cashierPin ? [cashierPin] : [])])) {
       await recordFailedAttempt(limiterKey);
       return NextResponse.json({ error: 'Incorrect Staff PIN or Password. Access Denied.' }, { status: 401 });
     }
@@ -44,6 +46,15 @@ export async function POST(req: NextRequest) {
       maxAge: maxAgeSeconds,
       path: '/',
     });
+
+    // Cashier PIN (or a master password) also unlocks bill settlement on this device
+    const { pwd } = getExpectedCredentials();
+    const isCashier = cashierPin && (timingSafeEqualStr(input, cashierPin) || timingSafeEqualStr(input, pwd) || allowedPasswords.some((p: string) => timingSafeEqualStr(input, p)));
+    if (isCashier) {
+      response.cookies.set('cashier_session', await getCashierSessionToken(), {
+        httpOnly: true, secure: isSecure, sameSite: 'lax', maxAge: maxAgeSeconds, path: '/',
+      });
+    }
 
     return response;
   } catch (error) {

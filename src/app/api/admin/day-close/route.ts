@@ -45,10 +45,13 @@ export interface DayCloseReport {
   notes?: string;
 }
 
+// Business day = India Standard Time (Vercel servers run in UTC, so never use server-local dates)
+const IST_MS = 5.5 * 3600 * 1000;
 function toLocalDateString(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const ist = new Date(d.getTime() + IST_MS);
+  const year = ist.getUTCFullYear();
+  const month = String(ist.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(ist.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
@@ -63,8 +66,8 @@ export async function GET(req: Request) {
     const dateParam = searchParams.get('date') || toLocalDateString(new Date());
 
     const [y, m, d] = dateParam.split('-').map(Number);
-    const startObj = new Date(y, m - 1, d, 0, 0, 0, 0);
-    const endObj = new Date(y, m - 1, d, 23, 59, 59, 999);
+    const startObj = new Date(Date.UTC(y, m - 1, d) - IST_MS);
+    const endObj = new Date(startObj.getTime() + 24 * 3600 * 1000 - 1);
 
     // Fetch window with buffer for orders placed right before midnight
     const fetchStart = new Date(startObj.getTime() - 24 * 60 * 60 * 1000);
@@ -72,7 +75,7 @@ export async function GET(req: Request) {
     const { data: rawOrders, error: ordersError } = await getSupabaseAdmin()
       .from('orders')
       .select('*')
-      .in('status', ['completed', 'billing'])
+      .in('status', ['completed'])
       .gte('created_at', fetchStart.toISOString())
       .lte('created_at', endObj.toISOString())
       .order('created_at', { ascending: false });

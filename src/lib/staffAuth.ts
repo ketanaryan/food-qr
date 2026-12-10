@@ -50,6 +50,50 @@ export function isValidStaffPasscode(input: string, extraAllowed: string[] = [])
   return ok;
 }
 
+// ---- Cashier role -------------------------------------------------------------------------
+// Only the cashier / POS counter may SETTLE bills. Set CASHIER_PIN (4 digits) in the environment; the
+// cashier unlocks with it and gets a second cookie. Captains / kitchen (STAFF_PIN) cannot settle.
+// If CASHIER_PIN is not configured, settlement stays open to all staff (backwards compatible).
+export function getCashierPin(): string {
+  return (process.env.CASHIER_PIN || '').trim();
+}
+
+export async function getCashierSessionToken(ttlSeconds: number = STAFF_SESSION_SECONDS): Promise<string> {
+  const { pwd } = getExpectedCredentials();
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const sig = await computeHmacSha256(`wb_cashier_v1:${pwd}:${getCashierPin()}:${exp}`, getTableSecret());
+  return `wbc1.${exp}.${sig}`;
+}
+
+export async function verifyCashierToken(token: string): Promise<boolean> {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || parts[0] !== 'wbc1') return false;
+  const exp = parseInt(parts[1], 10);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
+  const expected = await computeHmacSha256(`wb_cashier_v1:${getExpectedCredentials().pwd}:${getCashierPin()}:${exp}`, getTableSecret());
+  return timingSafeEqualStr(parts[2], expected);
+}
+
+function readCookie(req: any, name: string): string {
+  if (typeof req.cookies?.get === 'function') return req.cookies.get(name)?.value || '';
+  const h = typeof req.headers?.get === 'function' ? req.headers.get('cookie') || '' : String(req.headers?.cookie || '');
+  const m = h.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? m[1] : '';
+}
+
+export async function hasCashierSession(req: Request | any): Promise<boolean> {
+  const c = readCookie(req, 'cashier_session');
+  return !!c && getCashierPin() !== '' && (await verifyCashierToken(c));
+}
+
+/** Owner, or a device unlocked with the cashier PIN (or anyone, if CASHIER_PIN is not configured). */
+export async function isCashierAuthorized(req: Request | any): Promise<boolean> {
+  if (await isOwnerAuthorized(req)) return true;
+  if (!(await isStaffAuthorized(req))) return false;
+  if (!getCashierPin()) return true;
+  return hasCashierSession(req);
+}
+
 export async function isStaffAuthorized(req: Request | any): Promise<boolean> {
   try {
     // 0. Super-admin: Owner authorization automatically confers staff authorization

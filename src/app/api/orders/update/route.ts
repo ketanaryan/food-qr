@@ -1,5 +1,5 @@
 import { NextResponse, after } from 'next/server';
-import { isStaffAuthorized } from '@/lib/staffAuth';
+import { isStaffAuthorized, isCashierAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 import { verifyTableToken } from '@/lib/security';
 import { withTimeout } from '@/lib/supabaseBreaker';
@@ -106,6 +106,11 @@ export async function POST(req: Request) {
     const dbOrders = (existing || []) as any[];
     if (dbOrders.length !== cleanOrderIds.length) return fail('One or more orders were not found.', 404);
 
+    // Settled bills are final for staff: only the owner can void / move / re-tender them.
+    if (isAuthorizedStaff && !isOwner && dbOrders.some((o: any) => o.status === 'completed') && !(status === 'completed' && !newTableNumber)) {
+      return fail('This bill is already settled. Only the owner can change a settled bill.', 403);
+    }
+
     // 3b. Guest bill request: signed table token + every order must belong to that table
     if (!isAuthorizedStaff) {
       const cleanTable = String(table || '').trim().slice(0, 30);
@@ -144,6 +149,9 @@ export async function POST(req: Request) {
     const isCompleting = status === 'completed';
 
     if (cleanPaymentMethod || cleanPhone || isCompleting) {
+      if ((cleanPaymentMethod || isCompleting) && !(await isCashierAuthorized(req))) {
+        return fail('Only the cashier / POS counter can settle bills. Unlock this device with the Cashier PIN.', 403);
+      }
       const toSettle = isCompleting ? dbOrders.filter(o => o.status !== 'completed') : dbOrders;
       if (isCompleting && toSettle.length === 0) {
         // Another terminal already settled these orders: succeed idempotently, never re-stamp.
@@ -181,7 +189,7 @@ export async function POST(req: Request) {
       }
 
       const settledAt = new Date().toISOString();
-      const billSessionId = `BILL-${Date.now().toString().slice(-6)}`;
+      const billSessionId = `BILL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       let invoiceNo: string | undefined;
       if (isCompleting) {
         try { invoiceNo = await allocateInvoiceNo(cleanOrderIds); } catch (e) { console.warn('[invoice] allocation failed', (e as Error)?.message); }
@@ -229,8 +237,17 @@ export async function POST(req: Request) {
     if (status === 'rejected' && isAuthorizedStaff && cleanReason.length < 2) {
       return fail('A reason is required to reject / void an order.', 400);
     }
+    // A bill request must never pull food that is still being cooked off the kitchen screen:
+    // only orders that are ready / served move to 'billing'.
+    let idsToUpdate = cleanOrderIds;
+    if (status === 'billing') {
+      idsToUpdate = dbOrders.filter((o: any) => ['ready', 'served', 'billing'].includes(o.status)).map((o: any) => o.id);
+      if (idsToUpdate.length === 0) {
+        return fail('Your food is still being prepared. The bill can be requested once it is served.', 409);
+      }
+    }
     const { error } = await withTimeout(
-      () => supabase.from('orders').update({ status }).in('id', cleanOrderIds),
+      () => supabase.from('orders').update({ status }).in('id', idsToUpdate),
       DB_TIMEOUT_MS
     );
     if (error) throw new Error(error.message);
