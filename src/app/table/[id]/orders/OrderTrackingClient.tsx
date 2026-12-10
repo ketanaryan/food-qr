@@ -1,5 +1,7 @@
 "use client"
 import React, { useEffect, useState } from "react"
+import { usePayment } from "@/lib/usePayment";
+import { payQrImage, upiUri } from "@/lib/payment";
 import { useLive } from "@/lib/useLive"
 import Link from "next/link"
 import { CheckCircle, Clock, Utensils, ReceiptText, ArrowLeft, Star, Bell, Receipt } from "lucide-react"
@@ -8,6 +10,7 @@ import { useSearchParams } from "next/navigation"
 import { QRCode } from "react-qrcode-logo"
 
 export default function OrderTrackingClient({ tableId }: { tableId: string }) {
+  const pay = usePayment();
   const [orders, setOrders] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const searchParams = useSearchParams()
@@ -189,8 +192,8 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
   });
 
   const isBilling = orders.some(o => o.status === 'billing');
-  const upiUrl = `upi://pay?pa=7499934257@okaxis&pn=${encodeURIComponent('Hotel White Bliss')}&am=${grandTotal}&cu=INR&tn=${encodeURIComponent('Table ' + tableId + ' Bill')}`;
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(upiUrl)}`;
+  const upiUrl = upiUri(pay, grandTotal, `Table ${tableId} Bill`);
+  const qrUrl = payQrImage(pay, grandTotal, `Table ${tableId} Bill`, 200);
 
   // 2. Loading State
   if (loading) {

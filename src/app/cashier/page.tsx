@@ -1,5 +1,7 @@
 "use client"
 import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
+import { usePayment } from "@/lib/usePayment";
+import { payQrImage, isStaticQr } from "@/lib/payment";
 import React, { useEffect, useState } from "react"
 import { useLive } from "@/lib/useLive";
 import { Receipt, CheckCircle, CreditCard, Clock, LayoutGrid, Search, X, Moon, AlertTriangle, CheckCircle2, ShieldAlert, Printer, Calculator } from "lucide-react"
@@ -20,6 +22,7 @@ function escapeHtml(str: any): string {
 }
 
 export default function CashierDashboard() {
+  const pay = usePayment();
   const [orders, setOrders] = useState<any[]>([])
   const [sections, setSections] = useState<TableSection[]>(DEFAULT_TABLE_SECTIONS)
   const [activeTab, setActiveTab] = useState<'bills' | 'map'>('bills')
@@ -511,7 +514,7 @@ export default function CashierDashboard() {
             <div style="font-size: 10px; font-weight: bold; margin-bottom: 4px; letter-spacing: 0.5px;">SCAN TO PAY VIA UPI</div>
             <img 
               id="qrImg"
-              src="https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(`upi://pay?pa=7499934257@okaxis&pn=Hotel%20White Bliss&am=${grandTotal}&cu=INR&tn=${invoiceNo}%20${location}`)}" 
+              src="${payQrImage(pay, grandTotal, `${invoiceNo} ${location}`, 130)}" 
               width="130" 
               height="130" 
               style="margin: 0 auto; display: block;" 

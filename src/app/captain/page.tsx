@@ -1,6 +1,8 @@
 "use client";
 
 import ApprovalRequests from "@/components/common/ApprovalRequests";
+import { usePayment } from "@/lib/usePayment";
+import { payQrImage, isStaticQr } from "@/lib/payment";
 import { editOrderItem } from "@/lib/orderEdit";
 import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
@@ -31,6 +33,7 @@ const DEFAULT_CAPTAINS = [
 const TOP_RUNNER_NAMES = ["Mineral Water", "Butter Roti", "Butter Naan / Paratha / Kulcha", "Dal Tadka", "Paneer Butter Masala", "Jeera Rice (Full)", "Chicken Biryani", "Chicken Chilly", "Masala Papad", "Gulab Jamun"];
 
 export default function CaptainPortal() {
+  const pay = usePayment();
   const [orders, setOrders] = useState<any[]>([]);
   const [sections, setSections] = useState<TableSection[]>(DEFAULT_TABLE_SECTIONS);
   const [selectedFloor, setSelectedFloor] = useState<string>("ALL");
@@ -1297,7 +1300,7 @@ export default function CaptainPortal() {
                         Scan UPI QR with Any Mobile App:
                       </span>
                       <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(`upi://pay?pa=7499934257@okaxis&pn=Hotel%20White%20Bliss&am=${bTotal}&cu=INR&tn=Table%20${selectedTable}%20Bill`)}`}
+                        src={payQrImage(pay, bTotal, `Table ${selectedTable} Bill`, 180)}
                         alt="UPI QR Code"
                         className="w-44 h-44 my-2 border p-1 rounded-xl shadow-xs"
                       />

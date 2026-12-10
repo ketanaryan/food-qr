@@ -1,6 +1,8 @@
 "use client";
 
 import ApprovalRequests from "@/components/common/ApprovalRequests";
+import { usePayment } from "@/lib/usePayment";
+import { payQrImage, isStaticQr } from "@/lib/payment";
 import { editOrderItem } from "@/lib/orderEdit";
 import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
@@ -84,6 +86,7 @@ function getSettledOrderFinancials(ord: any) {
 }
 
 export default function PetpoojaPOSPage() {
+  const pay = usePayment();
   // Navigation View: 'tables' (Floor Plan), 'quick_bill' (Takeaway/Delivery), 'live_kots' (Kitchen Monitor), 'register' (Settled Bills)
   const [activeView, setActiveView] = useState<'tables' | 'quick_bill' | 'live_kots' | 'register'>('tables');
   
@@ -825,7 +828,7 @@ export default function PetpoojaPOSPage() {
             <div style="font-size: 10px; font-weight: bold; margin-bottom: 4px;">${payMethod === 'SPLIT' ? 'SCAN TO PAY UPI BALANCE' : 'SCAN TO PAY VIA UPI'}</div>
             <img 
               id="qrImg"
-              src="https://api.qrserver.com/v1/create-qr-code/?size=130x130&data=${encodeURIComponent(`upi://pay?pa=7499934257@okaxis&pn=Hotel%20White%20Bliss&am=${upiPayAmt}&cu=INR&tn=${invoiceNo}%20${location}`)}" 
+              src="${payQrImage(pay, upiPayAmt, `${invoiceNo} ${location}`, 130)}" 
               width="130" height="130" style="margin: 0 auto; display: block;" alt="UPI QR"
             />
             <div style="font-size: 11px; font-weight: bold; margin-top: 4px;">Exact Amount: ₹${upiPayAmt}</div>
@@ -2808,7 +2811,7 @@ export default function PetpoojaPOSPage() {
                 <div className="bg-purple-50 border border-purple-200 p-3 rounded-2xl flex flex-col items-center text-center">
                   <span className="text-xs font-bold text-purple-900 mb-1">Customer Counter Scan QR</span>
                   <img
-                    src={`https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(`upi://pay?pa=7499934257@okaxis&pn=Hotel%20White%20Bliss&am=${waModal.data.grandTotal}&cu=INR&tn=Table%20${waModal.data.tableNumber}`)}`}
+                    src={payQrImage(pay, waModal.data.grandTotal, `Table ${waModal.data.tableNumber}`, 150)}
                     alt="UPI QR Code"
                     className="w-36 h-36 my-1 border p-1 rounded-xl shadow-xs bg-white"
                   />
