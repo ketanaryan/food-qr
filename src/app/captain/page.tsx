@@ -1385,61 +1385,7 @@ export default function CaptainPortal() {
                   </div>
                 )}
 
-                {/* OPTION 2: DIRECT TABLE SETTLEMENT (Rush-Hour / Pay-at-Table Flow) */}
-                {(() => {
-                  const bSub = Math.round(selectedGroup.total || 0);
-                  const bGst = Math.round(bSub * 0.05);
-                  const bSc = Math.round(bSub * 0.05);
-                  const bTotal = bSub + bGst + bSc;
-                  return (
-                    <div className="border border-blue-200 bg-blue-50/40 rounded-2xl p-3.5 space-y-3">
-                      <div className="flex items-center gap-2">
-                        <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-                          <DollarSign size={15} />
-                        </div>
-                        <div>
-                          <h4 className="text-xs font-black text-blue-950">Option 2: Direct Settle at Table</h4>
-                          <p className="text-[10px] text-blue-800">
-                            Collect payment directly at the table (Cash or UPI) to clear the table immediately.
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Customer Phone for WhatsApp bill & CRM */}
-                      <div>
-                        <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                          Customer Phone (Optional - for WhatsApp Bill & CRM):
-                        </label>
-                        <input
-                          type="tel"
-                          placeholder="e.g. 9876543210"
-                          value={customerPhone}
-                          onChange={e => setCustomerPhone(e.target.value)}
-                          className="w-full text-xs px-3 py-2 bg-white border border-gray-200 rounded-xl focus:ring-1 focus:ring-blue-500 outline-none font-mono"
-                        />
-                      </div>
-
-                      {/* Direct Payment Buttons */}
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <button
-                          onClick={() => handleDirectSettle(selectedTable!, 'CASH')}
-                          disabled={isSettling}
-                          className="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-bold rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                        >
-                          <DollarSign size={14} />
-                          <span>💵 Cash (₹{bTotal})</span>
-                        </button>
-                        <button
-                          onClick={() => setBillSettlementTab('upi_qr')}
-                          className="py-2.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition"
-                        >
-                          <QrCode size={14} />
-                          <span>📱 Scan UPI QR</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* Payment is collected only at the cashier counter against the printed bill (no settle from the captain app) */}
 
                 <button
                   onClick={() => setIsBillModalOpen(false)}
