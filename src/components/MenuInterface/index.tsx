@@ -71,7 +71,7 @@ function formatMenuItems(rawItems: any[], merchantId: string): IMenu[] {
       price: item.price,
       quantity: 0,
       originalPrice: item.original_price,
-      image: item.image_url || item.imageUrl || '/menu/default-food.jpg',
+      image: item.image_url || item.imageUrl || '/menu/placeholder.jpg',
       section: item.section || item.category || 'Main Course',
       isVeg: isVeg,
       createdAt: new Date(),

@@ -13,7 +13,7 @@ export async function GET(req: Request) {
   const items = mergeMenu(data).map((i: any) => ({
     ...i,
     section: i.category,
-    image_url: i.imageUrl || '/menu/default-food.jpg',
+    image_url: i.imageUrl || '/menu/placeholder.jpg',
     is_veg: i.isVeg,
     is_available: i.is_available !== false,
   }));

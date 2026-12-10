@@ -457,7 +457,7 @@ export default function MenuBuilder() {
                             <td className="p-4">
                               <div className="flex items-center gap-3">
                                 <img
-                                  src={item.image_url || '/menu/default-food.jpg'}
+                                  src={item.image_url || '/menu/placeholder.jpg'}
                                   alt={item.name}
                                   className="w-12 h-12 rounded-xl object-cover border border-gray-100 shadow-sm shrink-0"
                                   onError={(e) => { (e.target as any).src = '/hotel-white-bliss.jpg'; }}
@@ -530,7 +530,7 @@ export default function MenuBuilder() {
                       <div key={item.id} className="p-3.5 flex items-center justify-between gap-3 hover:bg-gray-50/50 transition">
                         <div className="flex items-center gap-3 min-w-0">
                           <img
-                            src={item.image_url || '/menu/default-food.jpg'}
+                            src={item.image_url || '/menu/placeholder.jpg'}
                             alt={item.name}
                             className="w-14 h-14 rounded-xl object-cover border border-gray-100 shadow-sm shrink-0"
                             onError={(e) => { (e.target as any).src = '/hotel-white-bliss.jpg'; }}
