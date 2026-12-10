@@ -71,7 +71,7 @@ export default function ApprovalRequests() {
 
   if (reqs.length === 0) return null;
   return (
-    <div className="fixed top-3 right-3 z-[9998] w-[min(92vw,340px)] space-y-2 max-h-[80vh] overflow-y-auto">
+    <div className="fixed bottom-4 right-4 z-[9998] w-[min(92vw,340px)] space-y-2 max-h-[80vh] overflow-y-auto">
       {reqs.map(o => {
         const items = parse(o.items).filter(i => i && i.id !== 'NOTE' && i.name);
         return (

@@ -2,7 +2,7 @@ import { NextResponse, after } from 'next/server';
 import { randomInt } from 'crypto';
 import { isStaffAuthorized } from '@/lib/staffAuth';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
-import { verifyTableToken } from '@/lib/security';
+import { verifyTableToken, billSig } from '@/lib/security';
 import { depleteStockForOrderItems, mutateInventory } from '@/lib/inventoryStore';
 import { broadcastPing } from '@/lib/live';
 import { DEFAULT_MENU_ITEMS } from '@/lib/defaultMenu';
@@ -342,9 +342,9 @@ export async function GET(req: Request) {
             );
           }
         } catch {}
-        uniqueOrders.push({ ...rest, items: guestItems });
+        uniqueOrders.push({ ...rest, items: guestItems, bill_sig: billSig(rest.id) });
       } else {
-        uniqueOrders.push(o);
+        uniqueOrders.push({ ...o, bill_sig: billSig(o.id) });
       }
     }
 

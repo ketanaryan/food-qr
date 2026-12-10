@@ -50,7 +50,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
     try {
       const cleanOrderIds = String(ids || "")
         .split("-")
-        .map((id) => parseInt(id.trim(), 10))
+        .map((tok) => parseInt(tok.trim().split(".")[0], 10))
         .filter((id) => !isNaN(id) && id > 0);
 
       if (cleanOrderIds.length === 0) {
@@ -58,7 +58,7 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
       }
 
       // Fetch from Supabase primary
-      const billRes = await fetch(`/api/bill-data?ids=${cleanOrderIds.join("-")}`, { cache: "no-store" });
+      const billRes = await fetch(`/api/bill-data?ids=${encodeURIComponent(String(ids || ""))}`, { cache: "no-store" });
       const billJson: any = billRes.ok ? await billRes.json() : null;
       const orders: any[] | null = billJson?.success ? billJson.orders : null;
       const dbError = !orders;

@@ -126,7 +126,7 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
         
         {orders.length > 0 && (
           <Link
-            href={`/bill/${orders.map(o => o.id).join('-')}`}
+            href={`/bill/${orders.map((o: any) => (o.bill_sig ? `${o.id}.${o.bill_sig}` : String(o.id))).join('-')}`}
             target="_blank"
             className="inline-flex items-center justify-center gap-1.5 w-full bg-[#FAF7F2] border border-[#e8dfd3] hover:border-[#A18D6D] text-[#1E1B16] font-bold py-3.5 rounded-xl shadow-xs transition text-xs uppercase tracking-wider mb-4"
           >

@@ -988,7 +988,7 @@ export default function PetpoojaPOSPage() {
     const cleanPhone = waPhone.replace(/\D/g, '');
     if (cleanPhone.length < 10) return toast.error("Enter valid 10-digit mobile number");
 
-    const orderIds = groupOrders.map((o: any) => o.id).join('-');
+    const orderIds = groupOrders.map((o: any) => (o.bill_sig ? `${o.id}.${o.bill_sig}` : String(o.id))).join('-');
 
     const splitObj = waModal.paymentMethod === 'SPLIT' 
       ? { cash: splitCashAmt, upi: Math.max(0, grandTotal - splitCashAmt) } 

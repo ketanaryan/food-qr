@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { withTimeout } from '@/lib/supabaseBreaker';
 import { getClientIp } from '@/lib/env';
+import { verifyBillSig } from '@/lib/security';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,14 +25,15 @@ export async function GET(req: Request) {
     rate.set(ip, { count: 1, resetAt: now + 60_000 });
   }
 
+  // Each token is "<orderId>.<signature>"; unsigned / forged tokens are ignored, so bills cannot be enumerated.
   const ids = String(new URL(req.url).searchParams.get('ids') || '')
     .split('-')
-    .map((x) => parseInt(x.trim(), 10))
-    .filter((x) => !isNaN(x) && x > 0)
+    .map((tok) => { const [a, sig] = tok.trim().split('.'); const id = parseInt(a, 10); return !isNaN(id) && id > 0 && verifyBillSig(id, sig) ? id : NaN; })
+    .filter((x) => !isNaN(x))
     .slice(0, 30);
 
   if (ids.length === 0) {
-    return NextResponse.json({ success: false, message: 'Invalid bill reference' }, { status: 400 });
+    return NextResponse.json({ success: false, message: 'Invalid or expired bill link' }, { status: 404 });
   }
 
   try {

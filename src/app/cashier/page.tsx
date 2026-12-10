@@ -819,7 +819,7 @@ export default function CashierDashboard() {
 
     const tableNameDisplay = tableNumber.match(/^(Swiggy|Zomato|Takeaway)/i) ? tableNumber : `Table ${tableNumber}`;
     
-    const orderIds = groupOrders.map((o: any) => o.id).join('-');
+    const orderIds = groupOrders.map((o: any) => (o.bill_sig ? `${o.id}.${o.bill_sig}` : String(o.id))).join('-');
     const cleanUrl = `${window.location.origin}/bill/${orderIds}`;
 
     const splitObj = waModal.paymentMethod === 'SPLIT' 
