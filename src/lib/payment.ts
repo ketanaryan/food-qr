@@ -34,7 +34,8 @@ export function upiUri(s: PaymentSettings, amount: number | string, note: string
 /** Image URL to show as the pay QR. Static mode shows the owner's own QR image. */
 export function payQrImage(s: PaymentSettings, amount: number | string, note: string, size = 180): string {
   if (s.mode === 'static' && s.staticQrUrl) return s.staticQrUrl;
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=4&data=${encodeURIComponent(upiUri(s, amount, note))}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return `${origin}/api/qr?size=${size}&data=${encodeURIComponent(upiUri(s, amount, note))}`;
 }
 
 export const isStaticQr = (s: PaymentSettings) => s.mode === 'static' && !!s.staticQrUrl;
