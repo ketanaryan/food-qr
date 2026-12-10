@@ -1,4 +1,5 @@
 "use client"
+import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import React, { useEffect, useState } from "react"
 import { useLive } from "@/lib/useLive";
 import { Receipt, CheckCircle, CreditCard, Clock, LayoutGrid, Search, X, Moon, AlertTriangle, CheckCircle2, ShieldAlert, Printer, Calculator } from "lucide-react"
@@ -77,7 +78,7 @@ export default function CashierDashboard() {
           }
         }
         billingSeenRef.current = billingNow;
-        setOrders(j.orders);
+        setOrders(reconcile(j.orders));
       }
     } catch {}
   };
@@ -214,6 +215,7 @@ export default function CashierDashboard() {
     splitDetails?: { cash: number; upi: number }
   ) => {
     const prevOrders = [...orders];
+    setPendingRemoved(orderIds);
     // Optimistic UI
     setOrders(prev => prev.filter(o => o.table_number !== tableNumber));
     
@@ -240,6 +242,7 @@ export default function CashierDashboard() {
       }
       toast.success(`Table ${tableNumber} cleared!`);
     } catch(e: any) {
+      clearPending(orderIds);
       setOrders(prevOrders);
       fetchOrders();
       toast.error(e?.message || "Failed to mark as paid — Table restored");

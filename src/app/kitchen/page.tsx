@@ -1,4 +1,5 @@
 "use client"
+import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import React, { useEffect, useState, useRef } from "react";
 import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock } from "lucide-react";
 import { useLive } from "@/lib/useLive";
@@ -307,7 +308,7 @@ export default function KitchenDashboard() {
           }
           knownOrderIdsRef.current = nowIds;
 
-          setOrders(uniqueOrders);
+          setOrders(reconcile(uniqueOrders));
           setIsOnline(true);
           return;
         }
@@ -361,6 +362,7 @@ export default function KitchenDashboard() {
       reason = r.trim();
     }
     // Optimistic Update
+    setPendingStatus(id, newStatus);
     setOrders(prev => prev.map(o => o.id === id ? { ...o, status: newStatus as any } : o));
 
     try {
@@ -376,14 +378,19 @@ export default function KitchenDashboard() {
       const data = await res.json();
       if (!data.success) {
         console.warn("Status update warning:", data.message);
+        clearPending([id]);
+        fetchOrders();
       }
     } catch (error) {
       console.error("Error updating status:", error);
+      clearPending([id]);
+      fetchOrders();
     }
   };
 
   const clearServed = async (ordersToClear: Order[]) => {
     const ids = ordersToClear.map(o => o.id);
+    setPendingRemoved(ids);
     setOrders(prev => prev.filter(o => !ids.includes(o.id)));
     
     try {

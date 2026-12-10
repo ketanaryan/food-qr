@@ -1,5 +1,6 @@
 "use client";
 
+import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
 import React, { useState, useEffect, useMemo } from "react";
 import { useLive } from "@/lib/useLive";
@@ -124,7 +125,7 @@ export default function CaptainPortal() {
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.orders)) {
-          setOrders(json.orders);
+          setOrders(reconcile(json.orders));
         }
       }
       // On failure keep the last known orders on screen; the next poll retries.

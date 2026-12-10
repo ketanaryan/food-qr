@@ -1,5 +1,6 @@
 "use client";
 
+import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
 import React, { useState, useEffect, useRef } from "react";
 import { useLive } from "@/lib/useLive";
@@ -294,7 +295,7 @@ export default function PetpoojaPOSPage() {
             }
           }
           billingSeenRef.current = billingNow;
-          setOrders(json.orders);
+          setOrders(reconcile(json.orders));
         }
       }
     } catch {}
@@ -586,6 +587,7 @@ export default function PetpoojaPOSPage() {
       upi?: number;
     }
   ) => {
+    setPendingRemoved(orderIds);
     setOrders(prev => {
       const updated = prev.filter(o => o.table_number !== tableNumber);
       if (typeof window !== 'undefined') {
@@ -625,6 +627,8 @@ export default function PetpoojaPOSPage() {
       fetchOrders();
       fetchSettledOrders();
     } catch (e: any) {
+      clearPending(orderIds);
+      fetchOrders();
       toast.error(e.message || "Failed to mark as paid");
     }
   };
