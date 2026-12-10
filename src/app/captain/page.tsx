@@ -1,5 +1,7 @@
 "use client";
 
+import ApprovalRequests from "@/components/common/ApprovalRequests";
+import { editOrderItem } from "@/lib/orderEdit";
 import { reconcile, setPendingStatus, setPendingRemoved, clearPending } from "@/lib/pendingOps";
 import { newKey, enqueueOrder, isNetworkError } from "@/lib/offlineQueue";
 import React, { useState, useEffect, useMemo } from "react";
@@ -536,6 +538,7 @@ export default function CaptainPortal() {
 
   return (
     <StationSecurityGuard stationName="Captain / Waiter App" stationRole="Waiters & Floor Stewards">
+      <ApprovalRequests />
       <div className="min-h-screen bg-gray-100 flex flex-col">
         {/* Top Header Bar */}
         <div className="bg-[#1E1B16] text-white sticky top-0 z-40 px-4 py-3 shadow-md flex items-center justify-between">
@@ -879,7 +882,14 @@ export default function CaptainPortal() {
                         {Array.isArray(items) && items.filter(i => i.id !== "NOTE").map((it, idx) => (
                           <div key={idx} className="flex justify-between text-gray-800">
                             <span>{it.qty}x {it.name}</span>
-                            <span className="font-semibold">₹{it.price * it.qty}</span>
+                            <span className="flex items-center gap-2"><span className="font-semibold">₹{it.price * it.qty}</span><span className="flex items-center gap-1 shrink-0">
+                                    {["received","pending","preparing","ready","served","billing"].includes(ord.status) && Number(it.qty) > 1 && (
+                                      <button title="Reduce quantity by 1" onClick={async () => { const r = await editOrderItem(ord.id, String(it.id), it.name, Number(it.qty), 'minus'); r.message && toast(r.message); fetchOrders(); }} className="w-5 h-5 rounded bg-amber-100 text-amber-800 font-black leading-none">−</button>
+                                    )}
+                                    {["received","pending","preparing","ready","served","billing"].includes(ord.status) && (
+                                      <button title="Cancel this item" onClick={async () => { const r = await editOrderItem(ord.id, String(it.id), it.name, Number(it.qty), 'cancel'); r.message && toast(r.message); fetchOrders(); }} className="w-5 h-5 rounded bg-red-100 text-red-700 font-black leading-none">✕</button>
+                                    )}
+                                  </span></span>
                           </div>
                         ))}
                       </div>

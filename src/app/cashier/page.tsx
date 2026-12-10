@@ -57,7 +57,7 @@ export default function CashierDashboard() {
 
   const fetchOrders = async () => {
     try {
-      const r = await fetch('/api/orders?exclude=archived,completed,rejected&limit=300', { cache: 'no-store' });
+      const r = await fetch('/api/orders?exclude=archived,completed,rejected,awaiting_approval&limit=300', { cache: 'no-store' });
       const j = r.ok ? await r.json() : null;
       if (j?.success && Array.isArray(j.orders)) {
         // Chime when a table newly enters the "billing" state

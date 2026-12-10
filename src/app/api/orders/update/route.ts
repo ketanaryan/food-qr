@@ -7,10 +7,12 @@ import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { broadcastPing } from '@/lib/live';
 import { allocateInvoiceNo } from '@/lib/invoice';
 import { audit } from '@/lib/audit';
+import { mutateInventory, depleteStockForOrderItems } from '@/lib/inventoryStore';
 
 export const dynamic = 'force-dynamic';
 
 const ALLOWED_STATUSES = [
+  'awaiting_approval',
   'billing',
   'completed',
   'received',
@@ -69,6 +71,7 @@ export async function POST(req: Request) {
       table,
       tableToken,
       reason,
+      editItem,
     } = body;
 
     // 1. Validate order ids
@@ -140,6 +143,31 @@ export async function POST(req: Request) {
       after(() => broadcastPing('orders', { tables: [...Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))), cleanTargetTable] }));
       after(() => audit(actor, 'TABLE_SHIFT', { orderIds: cleanOrderIds, from: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))), to: cleanTargetTable }));
       return NextResponse.json({ success: true, message: `Table shifted to ${cleanTargetTable}` }, { status: 200 });
+    }
+
+    // 4b. Cancel an item / reduce its quantity on an open order (staff only, reason required, audited)
+    if (editItem && typeof editItem === 'object') {
+      if (!isAuthorizedStaff) return fail('Staff only.', 403);
+      if (cleanOrderIds.length !== 1) return fail('Edit one order at a time.', 400);
+      if (cleanReason.length < 2) return fail('A reason is required to cancel / reduce an item.', 400);
+      const ord = dbOrders[0];
+      if (['completed', 'rejected', 'archived'].includes(ord.status)) return fail('This order is closed and cannot be edited.', 409);
+      const items = parseItems(ord.items);
+      const idx = items.findIndex((i: any) => i && !META_ITEM_IDS.has(String(i.id)) && String(i.id) === String(editItem.itemId));
+      if (idx < 0) return fail('Item not found on this order (it may already have been changed). Refresh and try again.', 404);
+      const oldQty = Number(items[idx].qty ?? items[idx].quantity ?? 1);
+      const newQty = Math.floor(Number(editItem.newQty));
+      if (!Number.isFinite(newQty) || newQty < 0 || newQty >= oldQty) return fail('New quantity must be lower than the current quantity.', 400);
+      const itemName = String(items[idx].name || '');
+      if (newQty === 0) items.splice(idx, 1); else { items[idx].qty = newQty; if ('quantity' in items[idx]) items[idx].quantity = newQty; }
+      const remainingFood = items.some((i: any) => i && !META_ITEM_IDS.has(String(i.id)) && Number(i.qty ?? i.quantity ?? 1) > 0);
+      const patch: Record<string, any> = { items: JSON.stringify(items), total_amount: Math.round(foodSubtotal(items)) };
+      if (!remainingFood) patch.status = 'rejected';
+      const { error: eErr } = await withTimeout(() => supabase.from('orders').update(patch).eq('id', ord.id), DB_TIMEOUT_MS);
+      if (eErr) throw new Error(eErr.message);
+      after(() => broadcastPing('orders', { tables: [String(ord.table_number)] }));
+      after(() => audit(actor, 'ITEM_EDIT', { orderId: ord.id, table: ord.table_number, item: itemName, from: oldQty, to: newQty, orderCancelled: !remainingFood, reason: cleanReason }));
+      return NextResponse.json({ success: true, message: newQty === 0 ? 'Item cancelled' : 'Quantity reduced', orderCancelled: !remainingFood }, { status: 200 });
     }
 
     // 5. Settlement / payment (staff only: guests can only reach the plain status path above)
@@ -253,6 +281,18 @@ export async function POST(req: Request) {
     if (error) throw new Error(error.message);
 
     after(() => broadcastPing('orders', { tables: Array.from(new Set(dbOrders.map((o: any) => String(o.table_number)))) }));
+    if (status === 'received') {
+      // Staff accepted a QR order that was waiting for confirmation: now it reaches the kitchen and stock is deducted
+      const approved = dbOrders.filter((o: any) => o.status === 'awaiting_approval');
+      if (approved.length > 0) {
+        after(async () => {
+          for (const o of approved) {
+            try { await mutateInventory(() => depleteStockForOrderItems(String(o.id), parseItems(o.items).filter((i: any) => i && !META_ITEM_IDS.has(String(i.id))))); } catch (e) { console.error('[inventory] deduction failed on approve', (e as Error)?.message); }
+          }
+          await audit(actor, 'APPROVE_QR_ORDER', { orderIds: approved.map((o: any) => o.id), table: approved[0].table_number });
+        });
+      }
+    }
     if (status === 'rejected' || status === 'archived') {
       after(() => audit(actor, status === 'rejected' ? 'VOID_ORDER' : 'ARCHIVE_ORDER', { orderIds: cleanOrderIds, table: dbOrders[0]?.table_number, reason: cleanReason || undefined }));
     }

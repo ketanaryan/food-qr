@@ -41,7 +41,7 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
     const completedSeen = { current: null as Set<string> | null };
     const fetchOrders = async () => {
       try {
-        const res = await fetch(`/api/orders?table=${encodeURIComponent(tableId)}&token=${encodeURIComponent(token || '')}&status=received,preparing,ready,served,rejected,billing,completed`, { cache: 'no-store' });
+        const res = await fetch(`/api/orders?table=${encodeURIComponent(tableId)}&token=${encodeURIComponent(token || '')}&status=awaiting_approval,received,preparing,ready,served,rejected,billing,completed`, { cache: 'no-store' });
         if (res.ok) {
           const json = await res.json();
           if (json.success && Array.isArray(json.orders)) {
@@ -485,6 +485,7 @@ export default function OrderTrackingClient({ tableId }: { tableId: string }) {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  if (status === 'awaiting_approval') return <span className="flex items-center gap-1 text-xs font-bold text-purple-700 bg-purple-50 px-2 py-1 rounded-full"><Clock size={12}/> Waiting for staff to confirm</span>
   if (status === 'received') return <span className="flex items-center gap-1 text-xs font-bold text-blue-600 bg-blue-50 px-2 py-1 rounded-full"><Clock size={12}/> Received</span>
   if (status === 'preparing') return <span className="flex items-center gap-1 text-xs font-bold text-orange-600 bg-orange-50 px-2 py-1 rounded-full"><Utensils size={12}/> Preparing</span>
   if (status === 'ready') return <span className="flex items-center gap-1 text-xs font-bold text-green-600 bg-green-50 px-2 py-1 rounded-full"><CheckCircle size={12}/> Ready</span>

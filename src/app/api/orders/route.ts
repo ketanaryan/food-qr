@@ -178,10 +178,27 @@ export async function POST(req: Request) {
       }
     }
 
+    // QR abuse protection: the FIRST order from a table that has nothing open must be confirmed by staff
+    // (captain / POS taps Accept) before it reaches the kitchen. Fake / remote orders are simply rejected and
+    // never cost food. Once a table is seated (it has an open order), further orders go straight through.
+    // Set QR_ORDER_APPROVAL=off to disable.
+    let initialStatus = 'received';
+    if (!isStaff && (process.env.QR_ORDER_APPROVAL || 'on').toLowerCase() !== 'off') {
+      const since8h = new Date(Date.now() - 8 * 3600 * 1000).toISOString();
+      const { data: open } = await withTimeout(
+        () => supabase.from('orders').select('id, status').eq('table_number', cleanTableNumber)
+          .in('status', ['awaiting_approval', 'received', 'pending', 'preparing', 'ready', 'served', 'billing']).gte('created_at', since8h).limit(20), 8000);
+      const rows = (open || []) as any[];
+      if (rows.some(r => r.status === 'awaiting_approval')) {
+        return NextResponse.json({ success: false, message: 'Your order is waiting for staff confirmation. Please wait a moment.' }, { status: 429 });
+      }
+      if (rows.length === 0) initialStatus = 'awaiting_approval';
+    }
+
     const orderNumber = String(randomInt(100000, 1000000));
     const baseRow: Record<string, any> = {
       table_number: cleanTableNumber,
-      status: 'received',
+      status: initialStatus,
       items: JSON.stringify(validatedItems),
       total_amount: totalAmount,
       order_number: orderNumber,
@@ -211,11 +228,13 @@ export async function POST(req: Request) {
 
     // 7. After the response is sent: instant screen refresh + stock deduction (not on the guest's critical path)
     after(async () => {
-      await broadcastPing('orders', { table: cleanTableNumber, event: 'new' });
-      try {
-        await mutateInventory(() => depleteStockForOrderItems(orderNumber, validatedItems));
-      } catch (invErr: any) {
-        console.error('[inventory] stock deduction FAILED for order', orderNumber, invErr?.message);
+      await broadcastPing('orders', { table: cleanTableNumber, event: initialStatus === 'awaiting_approval' ? 'approval' : 'new' });
+      if (initialStatus === 'received') {
+        try {
+          await mutateInventory(() => depleteStockForOrderItems(orderNumber, validatedItems));
+        } catch (invErr: any) {
+          console.error('[inventory] stock deduction FAILED for order', orderNumber, invErr?.message);
+        }
       }
     });
 
