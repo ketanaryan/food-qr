@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { supabase } from "@/lib/supabase";
 import toast from "react-hot-toast";
 import { Plus, Trash2, Edit2, Image as ImageIcon, Save, X, Search, CheckCircle2, XCircle, Tag, Utensils } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
@@ -35,18 +34,16 @@ export default function MenuBuilder() {
 
   const fetchMenu = async () => {
     setLoading(true);
-    const { data, error } = await supabase.from("menu").select("*");
-    if (error) {
-      console.error("Supabase menu fetch error:", error);
-      toast.error("Failed to load menu");
-    } else {
-      const normalized = (data || []).map((item: any) => ({
-        ...item,
-        section: item.section || item.category || "General",
-        image_url: item.image_url || item.image || "/menu/default-food.jpg"
-      }));
-      normalized.sort((a: any, b: any) => (a.section || '').localeCompare(b.section || ''));
+    try {
+      const res = await fetch("/api/admin/menu", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.message || "load failed");
+      const normalized = (json.items || []) as any[];
+      normalized.sort((x: any, y: any) => (x.section || '').localeCompare(y.section || ''));
       setItems(normalized);
+    } catch (e) {
+      console.error("Menu fetch error:", e);
+      toast.error("Failed to load menu");
     }
     setLoading(false);
   };

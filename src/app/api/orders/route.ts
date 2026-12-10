@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 const ipRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 let menuCache: { at: number; items: any[] } | null = null;
 
-const MENU_CACHE_MS = 30_000;
+const MENU_CACHE_MS = 8_000;
 const TABLE_COOLDOWN_MS = 6000;
 
 // Periodically purge expired entries so the maps cannot grow without bound.
