@@ -75,7 +75,7 @@ export async function getQzTray(): Promise<any> {
   if (!qzSecurityConfigured) {
     qz.security.setCertificatePromise(
       (resolve: (certificate?: string) => void) => {
-        fetch("/digital-certificate.txt")
+        fetch(`/digital-certificate.txt?ts=${Date.now()}`, { cache: "no-store" })
           .then((response) => {
             if (!response.ok) {
               throw new Error(`Certificate request failed (${response.status})`);

@@ -22,7 +22,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const signer = createSign("RSA-SHA512");
+    const signer = createSign("SHA512");
     signer.update(toSign);
     const signature = signer.sign(privateKey, "base64");
 
