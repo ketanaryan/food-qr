@@ -18,6 +18,52 @@ function errorResponse(err: any, status = 500) {
   );
 }
 
+function normalizeMenuData(input: any) {
+  if (!input || typeof input !== 'object') return {};
+
+  const allowed: Record<string, any> = {};
+  const validFields = [
+    'name', 'price', 'base_price', 'category', 'section', 'description', 'image', 'image_url',
+    'original_price', 'is_veg', 'is_available', 'prep_time', 'short_code', 'short_code_2',
+    'choice', 'dine_in', 'pickup', 'delivery', 'ac_price', 'garden_price', 'rooftop_price',
+    'terrace_price', 'home_delivery_price', 'ac_enabled', 'garden_enabled',
+    'rooftop_enabled', 'terrace_enabled', 'home_delivery_enabled', 'hsn_code',
+    'ignore_tax', 'ignore_discount',
+  ];
+  const numericFields = new Set([
+    'price', 'base_price', 'original_price', 'prep_time', 'ac_price', 'garden_price',
+    'rooftop_price', 'terrace_price', 'home_delivery_price',
+  ]);
+  const booleanFields = new Set([
+    'is_veg', 'is_available', 'dine_in', 'pickup', 'delivery', 'ac_enabled',
+    'garden_enabled', 'rooftop_enabled', 'terrace_enabled', 'home_delivery_enabled',
+    'ignore_tax', 'ignore_discount',
+  ]);
+  const textFields = new Set([
+    'name', 'category', 'section', 'description', 'image', 'image_url', 'short_code',
+    'short_code_2', 'choice', 'hsn_code',
+  ]);
+
+  for (const field of validFields) {
+    if (input[field] === undefined) continue;
+
+    if (numericFields.has(field)) {
+      const value = input[field] === null || input[field] === '' ? null : Number(input[field]);
+      allowed[field] = Number.isFinite(value) ? value : null;
+    } else if (booleanFields.has(field)) {
+      allowed[field] = typeof input[field] === 'boolean' ? input[field] : null;
+    } else if (textFields.has(field)) {
+      const value = input[field] === null ? '' : String(input[field]).trim();
+      allowed[field] = value || null;
+    } else {
+      allowed[field] = input[field];
+    }
+  }
+
+  if (allowed.category && !allowed.section) allowed.section = allowed.category;
+  return allowed;
+}
+
 export async function GET(req: Request) {
   try {
     const authorized = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
@@ -67,13 +113,15 @@ async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, 
 }
 
 async function findRow(sb: any, cleanId: string): Promise<any | null> {
-  if (/^\d+$/.test(cleanId)) {
-    const { data } = await sb.from('menu').select('*').eq('id', cleanId).limit(1);
+  if (/^\d+$/.test(cleanId) || /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(cleanId)) {
+    const { data, error } = await sb.from('menu').select('*').eq('id', cleanId).limit(1);
+    if (error) throw error;
     if (data && data[0]) return data[0];
   }
   const def: any = DEFAULT_MENU_ITEMS.find((d: any) => String(d.id) === cleanId);
   if (def) {
-    const { data } = await sb.from('menu').select('*').eq('name', def.name).limit(1);
+    const { data, error } = await sb.from('menu').select('*').eq('name', def.name).limit(1);
+    if (error) throw error;
     if (data && data[0]) return data[0];
   }
   return null;
@@ -81,43 +129,21 @@ async function findRow(sb: any, cleanId: string): Promise<any | null> {
 
 async function handleMutation(req: Request, action: string, id?: any, data?: any) {
   if (!action || !['insert', 'update', 'delete'].includes(action)) {
-    return NextResponse.json(
-      { success: false, message: 'Invalid or missing action. Must be insert, update, or delete.' },
-      { status: 400 },
-    );
+    return errorResponse(new Error('Invalid or missing action. Must be insert, update, or delete.'), 400);
   }
 
-  const sanitizeMenuData = (input: any) => {
-    if (!input || typeof input !== 'object') return {};
-    const allowed: Record<string, any> = {};
-    const validFields = [
-      'name', 'price', 'base_price', 'category', 'section', 'description', 'image', 'image_url',
-      'original_price', 'is_veg', 'is_available', 'prep_time', 'short_code', 'short_code_2',
-      'choice', 'dine_in', 'pickup', 'delivery', 'ac_price', 'garden_price', 'rooftop_price',
-      'terrace_price', 'home_delivery_price', 'ac_enabled', 'garden_enabled',
-      'rooftop_enabled', 'terrace_enabled', 'home_delivery_enabled', 'hsn_code',
-      'ignore_tax', 'ignore_discount',
-    ];
-    for (const field of validFields) {
-      if (input[field] !== undefined) allowed[field] = input[field];
-    }
-    if (allowed.section && !allowed.category) allowed.category = allowed.section;
-    if (allowed.category && !allowed.section) allowed.section = allowed.category;
-    return allowed;
-  };
-
   if (action === 'insert') {
-    const sanitized = sanitizeMenuData(data);
+    const sanitized = normalizeMenuData(data);
     if (Object.keys(sanitized).length === 0 || !sanitized.name || typeof sanitized.price !== 'number') {
-      return NextResponse.json({ success: false, message: 'Valid name and numeric price are required for menu item.' }, { status: 400 });
+      return errorResponse(new Error('Valid name and numeric price are required for menu item.'), 400);
     }
     await resilientWrite(getSupabaseAdmin(), 'insert', sanitized);
   } else if (action === 'update') {
     const cleanId = String(id || '').trim();
-    if (!cleanId) return NextResponse.json({ success: false, message: 'Invalid menu item ID' }, { status: 400 });
-    const sanitized = sanitizeMenuData(data);
+    if (!cleanId) return errorResponse(new Error('Invalid menu item ID'), 400);
+    const sanitized = normalizeMenuData(data);
     if (Object.keys(sanitized).length === 0) {
-      return NextResponse.json({ success: false, message: 'No valid menu fields provided to update.' }, { status: 400 });
+      return errorResponse(new Error('No valid menu fields provided to update.'), 400);
     }
     const sb = getSupabaseAdmin();
     const row = await findRow(sb, cleanId);
@@ -125,7 +151,7 @@ async function handleMutation(req: Request, action: string, id?: any, data?: any
       await resilientWrite(sb, 'update', sanitized, row.id);
     } else {
       const def: any = DEFAULT_MENU_ITEMS.find((d: any) => String(d.id) === cleanId);
-      if (!def) return NextResponse.json({ success: false, message: 'Item not found' }, { status: 404 });
+      if (!def) return errorResponse(new Error('Item not found'), 404);
       await resilientWrite(sb, 'insert', {
         name: def.name, price: def.price, category: def.category, section: def.category,
         is_veg: def.isVeg, image_url: def.imageUrl, is_available: true,
@@ -134,7 +160,7 @@ async function handleMutation(req: Request, action: string, id?: any, data?: any
     }
   } else if (action === 'delete') {
     const cleanId = String(id || '').trim();
-    if (!cleanId) return NextResponse.json({ success: false, message: 'Invalid menu item ID' }, { status: 400 });
+    if (!cleanId) return errorResponse(new Error('Invalid menu item ID'), 400);
     const sb = getSupabaseAdmin();
     const row = await findRow(sb, cleanId);
     const def: any = DEFAULT_MENU_ITEMS.find((d: any) =>
@@ -159,7 +185,7 @@ export async function POST(req: Request) {
     // Defense-in-depth authorization check
     const authorized = (await isStaffAuthorized(req)) || (await isOwnerAuthorized(req));
     if (!authorized) {
-      return NextResponse.json({ success: false, message: 'Unauthorized staff access' }, { status: 401 });
+      return errorResponse(new Error('Unauthorized staff access'), 401);
     }
 
     const body = await req.json();

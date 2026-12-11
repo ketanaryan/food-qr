@@ -127,7 +127,17 @@ export default function MenuBuilder() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "insert", data: payload })
         });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message);
+        const responseData = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const details = responseData.error || responseData.details;
+          throw new Error(
+            typeof details === "string"
+              ? details
+              : details
+                ? JSON.stringify(details)
+                : `Menu save failed (${res.status})`
+          );
+        }
         toast.success("New dish added successfully!");
       } else {
         const res = await fetch("/api/admin/menu", {
@@ -135,7 +145,17 @@ export default function MenuBuilder() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "update", id: editingId, data: payload })
         });
-        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message);
+        const responseData = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const details = responseData.error || responseData.details;
+          throw new Error(
+            typeof details === "string"
+              ? details
+              : details
+                ? JSON.stringify(details)
+                : `Menu save failed (${res.status})`
+          );
+        }
         toast.success("Dish updated!");
       }
       
@@ -144,7 +164,9 @@ export default function MenuBuilder() {
       setCustomCategory("");
       fetchMenu();
     } catch (e: any) {
-      toast.error(`Failed to save dish${e?.message ? ': ' + e.message : ''}`);
+      const message = e?.message || "Failed to save dish";
+      console.error("Failed to save dish:", e);
+      toast.error(message);
     }
   };
 
