@@ -16,6 +16,16 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
 const STORAGE_KEY = "wb_printer_settings";
 let qzSecurityConfigured = false;
 
+function getErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
 export function loadPrinterSettings(): PrinterSettings {
   if (typeof window === "undefined") return { ...DEFAULT_PRINTER_SETTINGS };
   try {
@@ -53,6 +63,7 @@ export function savePrinterSettings(settings: PrinterSettings): PrinterSettings 
 /**
  * Safely loads qz-tray on the client side only (avoids Next.js SSR `window is not defined` errors)
  * and configures the production certificate and server-side SHA-512 signature promises.
+ * Certificate/signing failures fall back to unsigned mode so QZ Tray can still connect.
  */
 export async function getQzTray(): Promise<any> {
   if (typeof window === "undefined") {
@@ -63,7 +74,7 @@ export async function getQzTray(): Promise<any> {
 
   if (!qzSecurityConfigured) {
     qz.security.setCertificatePromise(
-      (resolve: (certificate?: string) => void, reject: (error: Error) => void) => {
+      (resolve: (certificate?: string) => void) => {
         fetch("/digital-certificate.txt")
           .then((response) => {
             if (!response.ok) {
@@ -71,13 +82,25 @@ export async function getQzTray(): Promise<any> {
             }
             return response.text();
           })
-          .then(resolve)
-          .catch(reject);
+          .then((certificate) => {
+            const cleanCertificate = certificate.trim();
+            const isCertificate =
+              cleanCertificate.startsWith("-----BEGIN CERTIFICATE-----") &&
+              cleanCertificate.endsWith("-----END CERTIFICATE-----");
+            if (!isCertificate) {
+              throw new Error("digital-certificate.txt is missing or still a placeholder");
+            }
+            resolve(cleanCertificate);
+          })
+          .catch((err) => {
+            console.warn("QZ Tray certificate unavailable; using unsigned mode:", err);
+            resolve();
+          });
       },
     );
     qz.security.setSignatureAlgorithm("SHA512");
     qz.security.setSignaturePromise(
-      (toSign: string) => (resolve: (signature?: string) => void, reject: (error: Error) => void) => {
+      (toSign: string) => (resolve: (signature?: string) => void) => {
         fetch("/api/qz-sign", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -93,7 +116,10 @@ export async function getQzTray(): Promise<any> {
             }
             resolve(body.signature);
           })
-          .catch(reject);
+          .catch((err) => {
+            console.warn("QZ Tray signing unavailable; using unsigned mode:", err);
+            resolve();
+          });
       },
     );
     qzSecurityConfigured = true;
@@ -107,36 +133,52 @@ export async function getQzConnectionStatus(): Promise<"Connected" | "Disconnect
   try {
     const qz = await getQzTray();
     return qz.websocket.isActive() ? "Connected" : "Disconnected";
-  } catch {
+  } catch (err) {
+    console.error("QZ Tray connection status failed:", err);
     return "Disconnected";
   }
 }
 
 export async function connectQzTray(): Promise<boolean> {
-  const qz = await getQzTray();
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  try {
+    const qz = await getQzTray();
+    if (!qz.websocket.isActive()) {
+      await qz.websocket.connect();
+    }
+    return qz.websocket.isActive();
+  } catch (err) {
+    console.error("QZ Tray connection failed:", err);
+    throw err;
   }
-  return qz.websocket.isActive();
 }
 
 export async function detectQzPrinters(): Promise<string[]> {
-  const qz = await getQzTray();
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  try {
+    const qz = await getQzTray();
+    if (!qz.websocket.isActive()) {
+      await qz.websocket.connect();
+    }
+    const printers = await qz.printers.find();
+    return Array.isArray(printers) ? printers : printers ? [String(printers)] : [];
+  } catch (err) {
+    console.error("QZ Tray printer detection failed:", err);
+    throw err;
   }
-  const printers = await qz.printers.find();
-  return Array.isArray(printers) ? printers : printers ? [String(printers)] : [];
 }
 
 export async function printViaQZTray(printerName: string, printData: string): Promise<void> {
-  const qz = await getQzTray();
-  if (!qz.websocket.isActive()) {
-    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  try {
+    const qz = await getQzTray();
+    if (!qz.websocket.isActive()) {
+      await qz.websocket.connect();
+    }
+    const foundPrinter = await qz.printers.find(printerName);
+    const config = qz.configs.create(foundPrinter);
+    await qz.print(config, [printData]);
+  } catch (err) {
+    console.error("QZ Tray printing failed:", err);
+    throw err;
   }
-  const foundPrinter = await qz.printers.find(printerName);
-  const config = qz.configs.create(foundPrinter);
-  await qz.print(config, [printData]);
 }
 
 export interface KotLineItem {
@@ -630,9 +672,11 @@ export async function dispatchKitchenKotPrint(
         duration: 2500,
       });
       return { kitchenOk: true };
-    } catch {
+    } catch (err) {
+      console.error("Kitchen KOT printing failed:", err);
+      const errorMessage = getErrorMessage(err);
       showManualReprintToast(
-        `QZ Tray unreachable or failed for Kitchen (${settings.kitchenPrinter}). Use manual reprint below:`,
+        `QZ Tray failed for Kitchen (${settings.kitchenPrinter}): ${errorMessage}. Use manual reprint below:`,
         kitchenHtml,
         "",
         { showKitchen: true, showBilling: false }
@@ -660,7 +704,9 @@ export async function printFinalCustomerBill(payload: FinalBillPayload): Promise
       duration: 2500,
     });
     return true;
-  } catch {
+  } catch (err) {
+    console.error("Final customer bill printing failed:", err);
+    toast.error(`QZ Tray bill print failed: ${getErrorMessage(err)}`);
     return false;
   }
 }
@@ -703,10 +749,13 @@ export async function sendTestPrint(
       await printViaQZTray(printer, rawText);
       toast.success(`Test print sent via QZ Tray to ${printer}`, { icon: "✅" });
       return true;
-    } catch {
+    } catch (err) {
+      console.error("QZ Tray test print failed:", err);
+      const errorMessage = getErrorMessage(err);
+      toast.error(`QZ Tray test print failed: ${errorMessage}`);
       if (target === "KITCHEN") {
         showManualReprintToast(
-          `QZ Tray failed for ${printer} (WSS 8181). Test with browser print:`,
+          `QZ Tray failed for ${printer}: ${errorMessage}. Test with browser print:`,
           kitchenHtml,
           "",
           { showKitchen: true, showBilling: false }

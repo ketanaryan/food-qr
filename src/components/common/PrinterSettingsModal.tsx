@@ -44,10 +44,9 @@ export function PrinterSettingsPanel({ onSaved }: { onSaved?: (settings: Printer
         });
       }
     } catch (err: any) {
+      console.error("QZ Tray printer detection failed:", err);
       setQzStatus("Disconnected");
-      toast.error(
-        err?.message || "Could not connect to QZ Tray (WSS 8181). Make sure QZ Tray is running on this PC."
-      );
+      toast.error(`QZ Tray printer detection failed: ${err?.message || String(err)}`);
     } finally {
       setDetecting(false);
     }
