@@ -757,7 +757,7 @@ const DEFAULT_RECONCILIATION: DailyReconciliation[] = [
   }
 ];
 
-function defaultInventory(): InventoryStoreData {
+export function defaultInventory(): InventoryStoreData {
   return JSON.parse(JSON.stringify({
     items: DEFAULT_INVENTORY_ITEMS,
     purchases: DEFAULT_PURCHASES,
@@ -828,31 +828,51 @@ export function saveInventoryStore(store: InventoryStoreData): void {
 
 /** Read-only snapshot (does not write). */
 export async function readInventory(): Promise<InventoryStoreData> {
-  const row = await readState<any>(INVENTORY_KEY);
-  return row ? normalizeInventory(row.value) : defaultInventory();
+  try {
+    const row = await readState<any>(INVENTORY_KEY);
+    return row ? normalizeInventory(row.value) : defaultInventory();
+  } catch (error: any) {
+    if (isMissingAppState(error)) return defaultInventory();
+    throw error;
+  }
 }
 
 /** Run a synchronous inventory change atomically across all serverless instances. */
 export async function mutateInventory<R>(fn: (store: InventoryStoreData) => R): Promise<R> {
-  return updateState<InventoryStoreData, R>(
-    INVENTORY_KEY,
-    () => defaultInventory(),
-    (value) => {
-      const store = normalizeInventory(value);
-      currentStore = store;
-      try {
-        const result = fn(store);
-        const finalStore = currentStore as InventoryStoreData;
-        if (finalStore.logs.length > MAX_LOG_ENTRIES) finalStore.logs = finalStore.logs.slice(0, MAX_LOG_ENTRIES);
-        // updateState persists changes made to the object it passed in: copy back.
-        for (const k of Object.keys(value as any)) delete (value as any)[k];
-        Object.assign(value as any, finalStore);
-        return result;
-      } finally {
-        currentStore = null;
+  try {
+    return await updateState<InventoryStoreData, R>(
+      INVENTORY_KEY,
+      () => defaultInventory(),
+      (value) => {
+        const store = normalizeInventory(value);
+        currentStore = store;
+        try {
+          const result = fn(store);
+          const finalStore = currentStore as InventoryStoreData;
+          if (finalStore.logs.length > MAX_LOG_ENTRIES) finalStore.logs = finalStore.logs.slice(0, MAX_LOG_ENTRIES);
+          for (const k of Object.keys(value as any)) delete (value as any)[k];
+          Object.assign(value as any, finalStore);
+          return result;
+        } finally {
+          currentStore = null;
+        }
       }
+    );
+  } catch (error: any) {
+    if (!isMissingAppState(error)) throw error;
+    const store = defaultInventory();
+    currentStore = store;
+    try {
+      return fn(store);
+    } finally {
+      currentStore = null;
     }
-  );
+  }
+}
+
+function isMissingAppState(error: any): boolean {
+  const message = String(error?.message || error || '');
+  return message.includes('public.app_state') || message.includes('app_state') && message.includes('schema cache');
 }
 
 // -------------------------------------------------------------

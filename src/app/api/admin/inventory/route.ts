@@ -58,7 +58,13 @@ export async function GET(req: Request) {
     });
   } catch (error: any) {
     console.error('Inventory GET API error:', error);
-    return NextResponse.json({ success: false, message: error.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({
+      success: false,
+      error: error.message || 'Inventory GET failed',
+      details: error.details ?? null,
+      hint: error.hint ?? null,
+      code: error.code ?? null,
+    }, { status: 500 });
   }
 }
 
@@ -190,6 +196,12 @@ export async function POST(req: Request) {
     });
   } catch (error: any) {
     console.error('Inventory POST API error:', error);
-    return NextResponse.json({ success: false, message: error.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({
+      success: false,
+      error: error.message || 'Inventory POST failed',
+      details: error.details ?? null,
+      hint: error.hint ?? null,
+      code: error.code ?? null,
+    }, { status: 500 });
   }
 }

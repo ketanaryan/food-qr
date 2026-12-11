@@ -38,7 +38,8 @@ self.addEventListener('fetch', (event) => {
   }
 
   // API calls & socket requests bypass cache completely
-  if (event.request.url.includes('/api/')) {
+  const pathname = new URL(event.request.url).pathname;
+  if (pathname === '/api' || pathname.startsWith('/api/')) {
     return;
   }
 
@@ -54,16 +55,17 @@ self.addEventListener('fetch', (event) => {
         }
         return networkResponse;
       })
-      .catch(() => {
+      .catch(async () => {
         // Fallback to cache if network fails (e.g. offline)
-        return caches.match(event.request).then((cachedResponse) => {
-          if (cachedResponse) {
-            return cachedResponse;
-          }
-          // If offline and requesting an HTML page, fallback to root cached page
-          if (event.request.headers.get('accept')?.includes('text/html')) {
-            return caches.match('/');
-          }
+        const cachedResponse = await caches.match(event.request);
+        if (cachedResponse) return cachedResponse;
+        if (event.request.headers.get('accept')?.includes('text/html')) {
+          const cachedRoot = await caches.match('/');
+          if (cachedRoot) return cachedRoot;
+        }
+        return new Response('Offline', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         });
       })
   );
