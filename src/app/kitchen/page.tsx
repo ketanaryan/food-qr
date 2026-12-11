@@ -2,9 +2,11 @@
 import KitchenAlerts from "@/components/common/KitchenAlerts";
 import { reconcile, setPendingStatus, clearPending } from "@/lib/pendingOps";
 import React, { useEffect, useState, useRef } from "react";
-import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock } from "lucide-react";
+import { Bell, Clock, CheckCircle, Printer, ChefHat, ArrowLeft, Lock, Settings } from "lucide-react";
 import { useLive } from "@/lib/useLive";
 import StationSecurityGuard, { lockCurrentStation } from "@/components/common/StationSecurityGuard";
+import PrinterSettingsModal from "@/components/common/PrinterSettingsModal";
+import { dispatchSplitKotPrint } from "@/lib/printerService";
 
 function escapeHtml(str: any): string {
   return String(str || '')
@@ -36,6 +38,7 @@ export default function KitchenDashboard() {
   const [autoPrintKOT, setAutoPrintKOT] = useState(true);
   const autoPrintKOTRef = useRef(true);
   const [isOnline, setIsOnline] = useState(true);
+  const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -82,7 +85,7 @@ export default function KitchenDashboard() {
     };
   }, []);
 
-  const printKOT = (order: Order) => {
+  const printKOT = (order: Order, targets: ("KITCHEN" | "BILLING")[] = ["KITCHEN"]) => {
     let items: any[] = [];
     try {
       items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
@@ -90,121 +93,34 @@ export default function KitchenDashboard() {
     if (!Array.isArray(items)) items = [];
 
     const notes = items.find((i: any) => i.id === 'NOTE')?.name || '';
-    const foodItems = items.filter((i: any) => i.id !== 'NOTE');
+    const foodItems = items
+      .filter((i: any) => i && i.id !== 'NOTE' && i.id !== 'SETTLEMENT_INFO' && i.id !== 'PAYMENT_METHOD' && i.id !== 'CUSTOMER_INFO')
+      .map((i: any) => ({
+        name: String(i.name || 'Dish'),
+        qty: Number(i.qty || 1),
+        price: Number(i.price || 0),
+      }));
 
-    const printWindow = window.open('', '', 'width=380,height=520');
-    if (!printWindow) {
-      console.warn("Popups blocked for KOT print");
-      return;
-    }
-
-    const now = new Date(order.created_at || Date.now());
-    const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-    const rows = foodItems.map((c: any) => `
-      <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:bold; padding:5px 0; border-bottom:1px dashed #bbb;">
-        <span>${escapeHtml(c.qty)}x ${escapeHtml(c.name)}</span>
-      </div>
-    `).join('');
-
-    const tableName = order.table_number?.match(/^(Swiggy|Zomato|Takeaway)/i)
-      ? order.table_number.toUpperCase()
-      : `TABLE ${order.table_number}`;
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>KOT #${escapeHtml(order.order_number || order.id)} - ${escapeHtml(tableName)}</title>
-          <style>
-            @page { margin: 0; size: 80mm auto; }
-            @media print {
-              .no-print { display: none !important; }
-            }
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; width: 72mm; margin: 0 auto; padding: 10px; font-size: 13px; color: #000; }
-            .center { text-align: center; }
-            .bold { font-weight: bold; }
-            .divider { border-bottom: 2px dashed #000; margin: 8px 0; }
-          </style>
-        </head>
-        <body>
-          <div class="no-print" style="position: sticky; top: 0; background: #000; padding: 10px 8px; margin: -10px -10px 10px -10px; display: flex; gap: 8px; justify-content: space-between; align-items: center; z-index: 9999; border-bottom: 2px solid #555;">
-            <button onclick="handleBackOrClose()" style="background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-              ⬅ Back to Kitchen
-            </button>
-            <button onclick="window.print()" style="background: #ea580c; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-              🖨️ Print KOT
-            </button>
-          </div>
-          <div class="center bold" style="font-size:18px; letter-spacing: 1px;">*** KITCHEN TICKET (KOT) ***</div>
-          <div class="center bold" style="font-size:14px; margin-top:2px;">HOTEL WHITE BLISS</div>
-          <div class="divider"></div>
-          <div style="display:flex; justify-content:space-between; font-weight:900; font-size:16px;">
-            <span>${escapeHtml(tableName)}</span>
-            <span>KOT #${escapeHtml(order.order_number || order.id)}</span>
-          </div>
-          <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:4px; color:#444;">
-            <span>Time: ${escapeHtml(timeStr)}</span>
-            <span>Station: MAIN KITCHEN</span>
-          </div>
-          <div class="divider"></div>
-          <div style="margin: 8px 0;">${rows}</div>
-          ${notes ? `
-          <div class="divider"></div>
-          <div style="font-weight:bold; font-size:12px; padding: 5px; background: #eee; border-left: 3px solid #000;">
-            SPECIAL INSTRUCTION: <span style="font-weight:900;">${escapeHtml(notes.toUpperCase())}</span>
-          </div>
-          ` : ''}
-          <div class="divider"></div>
-          <div class="center" style="font-size:11px; font-weight:bold;">White Bliss KDS • Kitchen Dispatch</div>
-          <script>
-            function handleBackOrClose() {
-              try {
-                if (window.opener && !window.opener.closed) {
-                  window.close();
-                  return;
-                }
-              } catch(e) {}
-              try {
-                window.close();
-              } catch(e) {}
-              setTimeout(function() {
-                if (window.history.length > 1) {
-                  window.history.back();
-                } else {
-                  window.location.href = '/kitchen';
-                }
-              }, 100);
-            }
-
-            window.onload = function() {
-              window.focus();
-              setTimeout(function() {
-                try { window.print(); } catch(e) {}
-              }, 300);
-            };
-
-            window.onafterprint = function() {
-              if (window.opener) {
-                setTimeout(function() {
-                  try { window.close(); } catch(e) {}
-                }, 500);
-              }
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+    dispatchSplitKotPrint(
+      {
+        orderNumber: order.order_number || order.id,
+        tableNumber: order.table_number,
+        items: foodItems,
+        notes,
+        timestamp: order.created_at,
+        returnPath: '/kitchen',
+      },
+      { targets }
+    );
   };
 
   const knownOrderIdsRef = React.useRef<Set<string> | null>(null);
 
   const announceNewOrder = (newOrder: Order) => {
-    // Auto-Print KOT slip if enabled
+    // Auto-Print split KOT slips (Kitchen + Billing Counter) if enabled
     if (autoPrintKOTRef.current) {
       try {
-        printKOT(newOrder);
+        printKOT(newOrder, ["KITCHEN", "BILLING"]);
       } catch (err) {
         console.error("Auto KOT print error:", err);
       }
@@ -480,6 +396,16 @@ export default function KitchenDashboard() {
             <span>{audioEnabled ? "Voice Alerts: ON" : "Muted"}</span>
           </button>
 
+          {/* Printer Settings */}
+          <button
+            onClick={() => setIsPrinterModalOpen(true)}
+            className="p-2 sm:px-3 sm:py-2.5 bg-white/10 hover:bg-white/20 text-amber-300 rounded-xl text-xs font-bold transition border border-white/10 flex items-center gap-1.5"
+            title="Configure Kitchen & Billing Counter Printers"
+          >
+            <Settings size={14} />
+            <span className="hidden sm:inline">Printers</span>
+          </button>
+
           {/* Lock KDS Terminal */}
           <button
             onClick={() => lockCurrentStation()}
@@ -664,6 +590,10 @@ export default function KitchenDashboard() {
           );
         })}
       </div>
+      <PrinterSettingsModal
+        isOpen={isPrinterModalOpen}
+        onClose={() => setIsPrinterModalOpen(false)}
+      />
       </div>
     </StationSecurityGuard>
   );

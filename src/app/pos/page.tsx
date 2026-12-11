@@ -16,13 +16,15 @@ import {
   Layers, Users, Bell, BellOff, RefreshCw, ChevronRight, 
   Sparkles, ArrowLeft, CheckCircle2, ShieldCheck, Utensils, 
   ShoppingBag, Bike, Coffee, Flame, AlertCircle, FileText,
-  Lock, KeyRound, Shield, ExternalLink
+  Lock, KeyRound, Shield, ExternalLink, Settings
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { DEFAULT_MENU_ITEMS } from "@/lib/defaultMenu";
 import { TableSection, DEFAULT_TABLE_SECTIONS, extractAllTableNumbers, getSectionNameForTable } from "@/lib/tableConfig";
 import { openWhatsApp, formatBillWhatsAppMessage } from "@/lib/whatsapp";
 import StationSecurityGuard, { lockCurrentStation } from "@/components/common/StationSecurityGuard";
+import PrinterSettingsModal from "@/components/common/PrinterSettingsModal";
+import { dispatchSplitKotPrint } from "@/lib/printerService";
 
 const DEFAULT_CAPTAINS = [
   "Cashier Counter",
@@ -141,6 +143,7 @@ export default function PetpoojaPOSPage() {
   // Modals
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [isTablePickerOpen, setIsTablePickerOpen] = useState(false);
+  const [isPrinterModalOpen, setIsPrinterModalOpen] = useState(false);
   const [targetShiftTable, setTargetShiftTable] = useState("");
 
   const [waModal, setWaModal] = useState<{
@@ -891,108 +894,23 @@ export default function PetpoojaPOSPage() {
     printWindow.document.close();
   };
 
-  // 5. PRINT 80MM KOT SLIP (Kitchen Order Ticket)
+  // 5. SPLIT KOT PRINTING (Job 1: Kitchen Printer without prices, Job 2: Billing Counter Printer with prices & subtotal)
   const printKOTSlip = (tableNumber: string, orderNumber: number, items: any[], notes: string, captain: string) => {
-    const printWindow = window.open('', '', 'width=380,height=500');
-    if (!printWindow) {
-      toast.error("Please allow popups to print KOT slips");
-      return;
-    }
+    const kotItems = (items || []).map((c: any) => ({
+      name: String(c.item?.name || c.name || "Item"),
+      qty: Number(c.qty || 1),
+      price: Number(c.item?.price ?? c.price ?? 0),
+    }));
 
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-
-    const rows = items.map(c => `
-      <div style="display:flex; justify-content:space-between; font-size:14px; font-weight:bold; padding:4px 0; border-bottom:1px dashed #ccc;">
-        <span>${escapeHtml(c.qty)} x ${escapeHtml(c.item?.name)}</span>
-      </div>
-    `).join('');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>KOT #${escapeHtml(orderNumber)} - Table ${escapeHtml(tableNumber)}</title>
-          <style>
-            @page { margin: 0; size: 80mm auto; }
-            @media print {
-              .no-print { display: none !important; }
-            }
-            body { font-family: monospace; width: 72mm; margin: 0 auto; padding: 10px; font-size: 12px; }
-            .center { text-align: center; }
-            .bold { font-weight: bold; }
-            .divider { border-bottom: 2px dashed #000; margin: 6px 0; }
-          </style>
-        </head>
-        <body>
-          <div class="no-print" style="position: sticky; top: 0; background: #000; padding: 10px 8px; margin: -10px -10px 10px -10px; display: flex; gap: 8px; justify-content: space-between; align-items: center; z-index: 9999; border-bottom: 2px solid #555; box-shadow: 0 2px 8px rgba(0,0,0,0.3);">
-            <button onclick="handleBackOrClose()" style="background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-              ⬅ Back to POS
-            </button>
-            <button onclick="window.print()" style="background: #ea580c; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: bold; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-              🖨️ Print KOT
-            </button>
-          </div>
-          <div class="center bold" style="font-size:18px;">*** KITCHEN ORDER TICKET ***</div>
-          <div class="center" style="font-size:14px; margin-top:2px;">HOTEL WHITE BLISS</div>
-          <div class="divider"></div>
-          <div style="display:flex; justify-content:space-between; font-weight:bold; font-size:13px;">
-            <span>TABLE: ${escapeHtml(tableNumber)}</span>
-            <span>KOT: #${escapeHtml(orderNumber)}</span>
-          </div>
-          <div style="display:flex; justify-content:space-between; font-size:11px; margin-top:2px;">
-            <span>Time: ${escapeHtml(timeStr)}</span>
-            <span>Captain: ${escapeHtml(captain)}</span>
-          </div>
-          <div class="divider"></div>
-          <div style="margin: 8px 0;">${rows}</div>
-          ${notes ? `
-          <div class="divider"></div>
-          <div style="font-weight:bold; font-size:12px; color:#000;">
-            INSTRUCTIONS: <span style="background:#000; color:#fff; padding:2px 4px;">${escapeHtml(notes.toUpperCase())}</span>
-          </div>
-          ` : ''}
-          <div class="divider"></div>
-          <div class="center" style="font-size:10px;">Bliss POS • Kitchen Dispatch</div>
-          <script>
-            function handleBackOrClose() {
-              try {
-                if (window.opener && !window.opener.closed) {
-                  window.close();
-                  return;
-                }
-              } catch(e) {}
-              try {
-                window.close();
-              } catch(e) {}
-              setTimeout(function() {
-                if (window.history.length > 1) {
-                  window.history.back();
-                } else {
-                  window.location.href = '/pos';
-                }
-              }, 100);
-            }
-
-            window.onload = function() {
-              window.focus();
-              setTimeout(function() {
-                try { window.print(); } catch(e) {}
-              }, 300);
-            };
-
-            window.onafterprint = function() {
-              if (window.opener) {
-                setTimeout(function() {
-                  try { window.close(); } catch(e) {}
-                }, 500);
-              }
-            };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+    dispatchSplitKotPrint({
+      orderNumber,
+      tableNumber,
+      items: kotItems,
+      notes,
+      captain,
+      timestamp: new Date().toISOString(),
+      returnPath: "/pos",
+    });
   };
 
   // WhatsApp Bill Handlers
@@ -1191,6 +1109,15 @@ export default function PetpoojaPOSPage() {
             <Smartphone size={14} />
             <span className="hidden xl:inline">Waiter</span>
           </a>
+
+          <button
+            onClick={() => setIsPrinterModalOpen(true)}
+            className="p-1.5 sm:p-2 bg-white/10 hover:bg-white/20 text-amber-300 rounded-xl text-xs font-bold flex items-center gap-1 border border-white/10 transition"
+            title="Printer Settings (Kitchen & Billing Counter)"
+          >
+            <Settings size={14} />
+            <span className="hidden xl:inline">Printers</span>
+          </button>
 
           <button
             onClick={() => lockCurrentStation()}
@@ -3229,6 +3156,10 @@ export default function PetpoojaPOSPage() {
           </div>
         </div>
       )}
+      <PrinterSettingsModal
+        isOpen={isPrinterModalOpen}
+        onClose={() => setIsPrinterModalOpen(false)}
+      />
       </div>
     </StationSecurityGuard>
   );

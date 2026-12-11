@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { 
   LayoutDashboard, Menu as MenuIcon, QrCode, LogOut, ChevronLeft, ChevronRight, 
   Menu, BarChart, CalendarDays, Users, Boxes, UserCheck, ShieldCheck, Lock, 
-  Mail, Eye, EyeOff, Crown, ArrowLeft, AlertCircle, KeyRound, CheckCircle2, X 
+  Mail, Eye, EyeOff, Crown, ArrowLeft, AlertCircle, KeyRound, CheckCircle2, X, Printer 
 } from "lucide-react";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -173,6 +173,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: "Tables & Floors", href: "/admin/qr", icon: QrCode },
     { name: "Payment QR", href: "/admin/payment", icon: QrCode },
     { name: "Billing (AC / Day)", href: "/admin/billing", icon: BarChart },
+    { name: "Printer Settings", href: "/admin/printers", icon: Printer },
     { name: "Audit Log", href: "/admin/audit", icon: ShieldCheck },
     { name: "Data Backup", href: "/admin/backup", icon: Boxes },
   ];
