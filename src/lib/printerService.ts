@@ -52,8 +52,7 @@ export function savePrinterSettings(settings: PrinterSettings): PrinterSettings 
 
 /**
  * Safely loads qz-tray on the client side only (avoids Next.js SSR `window is not defined` errors)
- * and configures unsigned/community certificate & signature promises so QZ Tray displays
- * its native "Allow site to connect?" authorization popup without throwing a missing-certificate error.
+ * and configures the production certificate and server-side SHA-512 signature promises.
  */
 export async function getQzTray(): Promise<any> {
   if (typeof window === "undefined") {
@@ -63,13 +62,40 @@ export async function getQzTray(): Promise<any> {
   const qz = mod.default || mod;
 
   if (!qzSecurityConfigured) {
-    qz.security.setCertificatePromise((resolve: (cert?: string) => void) => {
-      resolve();
-    });
+    qz.security.setCertificatePromise(
+      (resolve: (certificate?: string) => void, reject: (error: Error) => void) => {
+        fetch("/digital-certificate.txt")
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`Certificate request failed (${response.status})`);
+            }
+            return response.text();
+          })
+          .then(resolve)
+          .catch(reject);
+      },
+    );
     qz.security.setSignatureAlgorithm("SHA512");
-    qz.security.setSignaturePromise(() => (resolve: (signature?: string) => void) => {
-      resolve();
-    });
+    qz.security.setSignaturePromise(
+      (toSign: string) => (resolve: (signature?: string) => void, reject: (error: Error) => void) => {
+        fetch("/api/qz-sign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ toSign }),
+        })
+          .then(async (response) => {
+            const body = await response.json();
+            if (!response.ok) {
+              throw new Error(body.error || `Signing request failed (${response.status})`);
+            }
+            if (typeof body.signature !== "string") {
+              throw new Error("Signing response did not contain a signature");
+            }
+            resolve(body.signature);
+          })
+          .catch(reject);
+      },
+    );
     qzSecurityConfigured = true;
   }
 
