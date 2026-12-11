@@ -5,17 +5,16 @@ export interface PrinterSettings {
   kitchenPrinter: string;
   billingPrinter: string;
   silentBridgeEnabled: boolean;
-  bridgeUrl: string;
 }
 
 export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   kitchenPrinter: "Kitchen_Printer",
   billingPrinter: "Billing_Printer",
   silentBridgeEnabled: false,
-  bridgeUrl: "http://localhost:9100/print",
 };
 
 const STORAGE_KEY = "wb_printer_settings";
+let qzSecurityConfigured = false;
 
 export function loadPrinterSettings(): PrinterSettings {
   if (typeof window === "undefined") return { ...DEFAULT_PRINTER_SETTINGS };
@@ -24,10 +23,13 @@ export function loadPrinterSettings(): PrinterSettings {
     if (!raw) return { ...DEFAULT_PRINTER_SETTINGS };
     const parsed = JSON.parse(raw);
     return {
-      kitchenPrinter: String(parsed.kitchenPrinter || DEFAULT_PRINTER_SETTINGS.kitchenPrinter).trim() || DEFAULT_PRINTER_SETTINGS.kitchenPrinter,
-      billingPrinter: String(parsed.billingPrinter || DEFAULT_PRINTER_SETTINGS.billingPrinter).trim() || DEFAULT_PRINTER_SETTINGS.billingPrinter,
+      kitchenPrinter:
+        String(parsed.kitchenPrinter || DEFAULT_PRINTER_SETTINGS.kitchenPrinter).trim() ||
+        DEFAULT_PRINTER_SETTINGS.kitchenPrinter,
+      billingPrinter:
+        String(parsed.billingPrinter || DEFAULT_PRINTER_SETTINGS.billingPrinter).trim() ||
+        DEFAULT_PRINTER_SETTINGS.billingPrinter,
       silentBridgeEnabled: Boolean(parsed.silentBridgeEnabled),
-      bridgeUrl: String(parsed.bridgeUrl || DEFAULT_PRINTER_SETTINGS.bridgeUrl).trim() || DEFAULT_PRINTER_SETTINGS.bridgeUrl,
     };
   } catch {
     return { ...DEFAULT_PRINTER_SETTINGS };
@@ -39,7 +41,6 @@ export function savePrinterSettings(settings: PrinterSettings): PrinterSettings 
     kitchenPrinter: settings.kitchenPrinter.trim() || DEFAULT_PRINTER_SETTINGS.kitchenPrinter,
     billingPrinter: settings.billingPrinter.trim() || DEFAULT_PRINTER_SETTINGS.billingPrinter,
     silentBridgeEnabled: Boolean(settings.silentBridgeEnabled),
-    bridgeUrl: settings.bridgeUrl.trim() || DEFAULT_PRINTER_SETTINGS.bridgeUrl,
   };
   if (typeof window !== "undefined") {
     try {
@@ -47,6 +48,69 @@ export function savePrinterSettings(settings: PrinterSettings): PrinterSettings 
     } catch {}
   }
   return clean;
+}
+
+/**
+ * Safely loads qz-tray on the client side only (avoids Next.js SSR `window is not defined` errors)
+ * and configures unsigned/community certificate & signature promises so QZ Tray displays
+ * its native "Allow site to connect?" authorization popup without throwing a missing-certificate error.
+ */
+export async function getQzTray(): Promise<any> {
+  if (typeof window === "undefined") {
+    throw new Error("QZ Tray is only available in browser environments");
+  }
+  const mod = await import("qz-tray");
+  const qz = mod.default || mod;
+
+  if (!qzSecurityConfigured) {
+    qz.security.setCertificatePromise((resolve: (cert?: string) => void) => {
+      resolve();
+    });
+    qz.security.setSignatureAlgorithm("SHA512");
+    qz.security.setSignaturePromise(() => (resolve: (signature?: string) => void) => {
+      resolve();
+    });
+    qzSecurityConfigured = true;
+  }
+
+  return qz;
+}
+
+export async function getQzConnectionStatus(): Promise<"Connected" | "Disconnected"> {
+  if (typeof window === "undefined") return "Disconnected";
+  try {
+    const qz = await getQzTray();
+    return qz.websocket.isActive() ? "Connected" : "Disconnected";
+  } catch {
+    return "Disconnected";
+  }
+}
+
+export async function connectQzTray(): Promise<boolean> {
+  const qz = await getQzTray();
+  if (!qz.websocket.isActive()) {
+    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  }
+  return qz.websocket.isActive();
+}
+
+export async function detectQzPrinters(): Promise<string[]> {
+  const qz = await getQzTray();
+  if (!qz.websocket.isActive()) {
+    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  }
+  const printers = await qz.printers.find();
+  return Array.isArray(printers) ? printers : printers ? [String(printers)] : [];
+}
+
+export async function printViaQZTray(printerName: string, printData: string): Promise<void> {
+  const qz = await getQzTray();
+  if (!qz.websocket.isActive()) {
+    await qz.websocket.connect(); // Connects to dedicated WSS port 8181
+  }
+  const foundPrinter = await qz.printers.find(printerName);
+  const config = qz.configs.create(foundPrinter);
+  await qz.print(config, [printData]);
 }
 
 export interface KotLineItem {
@@ -95,7 +159,7 @@ export function computeKotSubtotal(items: KotLineItem[]): number {
 }
 
 /**
- * Job 1 (target: "KITCHEN"):
+ * Job 1 (target: "KITCHEN") - Browser HTML 80mm fallback:
  * Clean 80mm thermal Kitchen KOT containing ONLY Order/KOT number,
  * Table number / Order type, Timestamp, Item names, Quantities, and Chef notes/modifiers.
  * NO prices or tax are shown on the Kitchen KOT.
@@ -186,7 +250,7 @@ export function buildKitchenKotHtml(payload: KotPayload): string {
 }
 
 /**
- * Job 2 (target: "BILLING"):
+ * Job 2 (target: "BILLING") - Browser HTML 80mm fallback:
  * Clean 80mm thermal Billing/Counter KOT copy containing Order/KOT number,
  * Table number, Timestamp, Items, Quantities, Unit prices, and Subtotal.
  */
@@ -290,47 +354,63 @@ export function buildBillingKotHtml(payload: KotPayload): string {
 </html>`;
 }
 
+/**
+ * 80mm ESC/POS raw text payload for Kitchen Printer (NO prices, includes paper cut \x1D\x56\x00)
+ */
 export function buildKitchenEscPosText(payload: KotPayload): string {
   const tableLabel = formatTableLabel(payload.tableNumber);
   const timeStr = formatTimestamp(payload.timestamp);
   const lines = [
-    "*** KITCHEN KOT ***",
-    "HOTEL WHITE BLISS",
-    "--------------------------------",
-    `${tableLabel}   KOT #${payload.orderNumber}`,
+    "\x1B\x40", // ESC @ initialize printer
+    "       *** KITCHEN KOT ***",
+    "       HOTEL WHITE BLISS",
+    "------------------------------------------",
+    `${tableLabel.padEnd(22)} KOT #${payload.orderNumber}`,
     `Time: ${timeStr}`,
     payload.captain ? `Captain: ${payload.captain}` : "",
-    "--------------------------------",
+    "------------------------------------------",
     ...payload.items.map((i) => `${i.qty}x ${i.name}`),
-    ...(payload.notes ? ["--------------------------------", `NOTE: ${payload.notes.toUpperCase()}`] : []),
-    "--------------------------------",
-    "",
-  ].filter(Boolean);
+    ...(payload.notes
+      ? ["------------------------------------------", `CHEF NOTE: ${payload.notes.toUpperCase()}`]
+      : []),
+    "------------------------------------------",
+    "       Kitchen Dispatch - No Prices",
+    "\n\n\n\n",
+    "\x1D\x56\x00", // GS V 0 full paper cut
+  ].filter((l) => l !== "");
   return lines.join("\n");
 }
 
+/**
+ * 80mm ESC/POS raw text payload for Billing Counter Printer (includes unit prices & subtotal + paper cut \x1D\x56\x00)
+ */
 export function buildBillingEscPosText(payload: KotPayload): string {
   const tableLabel = formatTableLabel(payload.tableNumber);
   const timeStr = formatTimestamp(payload.timestamp);
   const subtotal = computeKotSubtotal(payload.items);
   const lines = [
-    "*** COUNTER KOT COPY ***",
-    "HOTEL WHITE BLISS",
-    "--------------------------------",
-    `${tableLabel}   KOT #${payload.orderNumber}`,
+    "\x1B\x40", // ESC @ initialize printer
+    "     *** COUNTER KOT COPY ***",
+    "        HOTEL WHITE BLISS",
+    "------------------------------------------",
+    `${tableLabel.padEnd(22)} KOT #${payload.orderNumber}`,
     `Time: ${timeStr}`,
     payload.captain ? `Captain: ${payload.captain}` : "",
-    "--------------------------------",
+    "------------------------------------------",
     ...payload.items.map((i) => {
-      const total = (Number(i.price) || 0) * (Number(i.qty) || 0);
-      return `${i.qty}x ${i.name} @ ${i.price} = Rs.${total}`;
+      const unitPrice = Number(i.price) || 0;
+      const qty = Number(i.qty) || 0;
+      const total = unitPrice * qty;
+      return `${qty}x ${i.name} @ Rs.${unitPrice} = Rs.${total}`;
     }),
-    "--------------------------------",
-    `SUBTOTAL: Rs.${subtotal}`,
+    "------------------------------------------",
+    `SUBTOTAL:                         Rs.${subtotal}`,
     ...(payload.notes ? [`Note: ${payload.notes}`] : []),
-    "--------------------------------",
-    "",
-  ].filter(Boolean);
+    "------------------------------------------",
+    "     Billing Counter Provisional Copy",
+    "\n\n\n\n",
+    "\x1D\x56\x00", // GS V 0 full paper cut
+  ].filter((l) => l !== "");
   return lines.join("\n");
 }
 
@@ -344,69 +424,6 @@ export function openBrowserPrintWindow(html: string): boolean {
   printWindow.document.write(html);
   printWindow.document.close();
   return true;
-}
-
-async function sendToPrintBridge(
-  job: {
-    target: "KITCHEN" | "BILLING";
-    printer: string;
-    payload: KotPayload;
-    html: string;
-    rawText: string;
-  },
-  settings: PrinterSettings
-): Promise<void> {
-  // 1. Check if QZ Tray is loaded on the workstation
-  const qz = typeof window !== "undefined" ? (window as any).qz : null;
-  if (qz && qz.websocket && qz.configs && qz.print) {
-    if (!qz.websocket.isActive()) {
-      await qz.websocket.connect();
-    }
-    const config = qz.configs.create(job.printer);
-    await qz.print(config, [
-      {
-        type: "pixel",
-        format: "html",
-        flavor: "plain",
-        data: job.html,
-      },
-    ]);
-    return;
-  }
-
-  // 2. Otherwise POST to configurable local print relay URL (e.g. http://localhost:9100/print)
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 2500);
-  try {
-    const subtotal = job.target === "BILLING" ? computeKotSubtotal(job.payload.items) : undefined;
-    const res = await fetch(settings.bridgeUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        target: job.target,
-        printer: job.printer,
-        kotNumber: job.payload.orderNumber,
-        tableNumber: job.payload.tableNumber,
-        timestamp: job.payload.timestamp || new Date().toISOString(),
-        items:
-          job.target === "KITCHEN"
-            ? job.payload.items.map((i) => ({ name: i.name, qty: i.qty }))
-            : job.payload.items.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
-        notes: job.payload.notes || "",
-        captain: job.payload.captain || "",
-        ...(subtotal !== undefined ? { subtotal } : {}),
-        html: job.html,
-        rawText: job.rawText,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Print bridge returned HTTP ${res.status}`);
-    }
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 export function showManualReprintToast(
@@ -482,8 +499,8 @@ export function showManualReprintToast(
 
 /**
  * Dispatches split KOT printing into two independent jobs:
- * - Job 1 (target: "KITCHEN") -> routed to kitchenPrinter (no prices)
- * - Job 2 (target: "BILLING") -> routed to billingPrinter (with unit prices & subtotal)
+ * - Job 1 (target: "KITCHEN") -> routed to kitchenPrinter via QZ Tray WSS 8181 (no prices)
+ * - Job 2 (target: "BILLING") -> routed to billingPrinter via QZ Tray WSS 8181 (with unit prices & subtotal)
  */
 export async function dispatchSplitKotPrint(
   payload: KotPayload,
@@ -503,34 +520,12 @@ export async function dispatchSplitKotPrint(
 
     if (runKitchen) {
       jobNames.push("KITCHEN");
-      jobs.push(
-        sendToPrintBridge(
-          {
-            target: "KITCHEN",
-            printer: settings.kitchenPrinter,
-            payload,
-            html: kitchenHtml,
-            rawText: buildKitchenEscPosText(payload),
-          },
-          settings
-        )
-      );
+      jobs.push(printViaQZTray(settings.kitchenPrinter, buildKitchenEscPosText(payload)));
     }
 
     if (runBilling) {
       jobNames.push("BILLING");
-      jobs.push(
-        sendToPrintBridge(
-          {
-            target: "BILLING",
-            printer: settings.billingPrinter,
-            payload,
-            html: billingHtml,
-            rawText: buildBillingEscPosText(payload),
-          },
-          settings
-        )
-      );
+      jobs.push(printViaQZTray(settings.billingPrinter, buildBillingEscPosText(payload)));
     }
 
     const results = await Promise.allSettled(jobs);
@@ -554,7 +549,7 @@ export async function dispatchSplitKotPrint(
 
     if (failedLabels.length > 0) {
       showManualReprintToast(
-        `Print bridge unreachable for ${failedLabels.join(" & ")}. Use manual reprint below:`,
+        `QZ Tray unreachable or failed for ${failedLabels.join(" & ")}. Use manual reprint below:`,
         kitchenHtml,
         billingHtml,
         { showKitchen: !kitchenOk || runKitchen, showBilling: !billingOk || runBilling }
@@ -562,8 +557,8 @@ export async function dispatchSplitKotPrint(
     } else {
       toast.success(
         runKitchen && runBilling
-          ? `Sent to ${settings.kitchenPrinter} & ${settings.billingPrinter}`
-          : `Sent to ${runKitchen ? settings.kitchenPrinter : settings.billingPrinter}`,
+          ? `Sent silently via QZ Tray to ${settings.kitchenPrinter} & ${settings.billingPrinter}`
+          : `Sent silently via QZ Tray to ${runKitchen ? settings.kitchenPrinter : settings.billingPrinter}`,
         { icon: "🖨️", duration: 2500 }
       );
     }
@@ -581,8 +576,6 @@ export async function dispatchSplitKotPrint(
 
   if (runBilling) {
     if (runKitchen) {
-      // Second window.open in the same click tick can be blocked by some browsers;
-      // try opening, and if blocked or if Kitchen already took focus, offer manual toast button
       billingOk = openBrowserPrintWindow(billingHtml);
       if (!billingOk) {
         showManualReprintToast(
@@ -625,17 +618,18 @@ export async function sendTestPrint(
   const kitchenHtml = buildKitchenKotHtml(samplePayload);
   const billingHtml = buildBillingKotHtml(samplePayload);
   const html = target === "KITCHEN" ? kitchenHtml : billingHtml;
-  const rawText = target === "KITCHEN" ? buildKitchenEscPosText(samplePayload) : buildBillingEscPosText(samplePayload);
+  const rawText =
+    target === "KITCHEN" ? buildKitchenEscPosText(samplePayload) : buildBillingEscPosText(samplePayload);
   const printer = target === "KITCHEN" ? settings.kitchenPrinter : settings.billingPrinter;
 
   if (settings.silentBridgeEnabled) {
     try {
-      await sendToPrintBridge({ target, printer, payload: samplePayload, html, rawText }, settings);
-      toast.success(`Test print sent silently to ${printer}`, { icon: "✅" });
+      await printViaQZTray(printer, rawText);
+      toast.success(`Test print sent via QZ Tray to ${printer}`, { icon: "✅" });
       return true;
     } catch {
       showManualReprintToast(
-        `Could not reach ${printer} via ${settings.bridgeUrl}. Test with browser print:`,
+        `QZ Tray failed for ${printer} (WSS 8181). Test with browser print:`,
         kitchenHtml,
         billingHtml,
         { showKitchen: target === "KITCHEN", showBilling: target === "BILLING" }
