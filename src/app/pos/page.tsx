@@ -24,7 +24,7 @@ import { TableSection, DEFAULT_TABLE_SECTIONS, extractAllTableNumbers, getSectio
 import { openWhatsApp, formatBillWhatsAppMessage } from "@/lib/whatsapp";
 import StationSecurityGuard, { lockCurrentStation } from "@/components/common/StationSecurityGuard";
 import PrinterSettingsModal from "@/components/common/PrinterSettingsModal";
-import { dispatchSplitKotPrint } from "@/lib/printerService";
+import { dispatchKitchenKotPrint, printFinalCustomerBill } from "@/lib/printerService";
 
 const DEFAULT_CAPTAINS = [
   "Cashier Counter",
@@ -693,9 +693,6 @@ export default function PetpoojaPOSPage() {
     payMethod?: string,
     splitDetails?: { cash: number; upi: number }
   ) => {
-    const printWindow = window.open('', '', 'width=420,height=700');
-    if (!printWindow) return toast.error('Please allow popups to print receipts');
-
     const now = new Date();
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');
@@ -720,12 +717,18 @@ export default function PetpoojaPOSPage() {
     const orderType = isDelivery ? tableNumber : 'Dine-in';
     const location = isDelivery ? 'Counter' : `Table ${tableNumber}`;
 
-    const itemsRows = groupOrders.flatMap(order => {
+    const billItems = groupOrders.flatMap(order => {
       let parsed: any[] = [];
       try { parsed = typeof order.items === 'string' ? JSON.parse(order.items) : order.items; } catch(e) {}
       if (!Array.isArray(parsed)) parsed = [];
       return parsed.filter((it: any) => it.id !== 'NOTE');
-    }).map((it: any) => `
+    }).map((it: any) => ({
+      name: String(it.name || 'Item'),
+      qty: Number(it.qty || 1),
+      price: Number(it.price || 0),
+    }));
+
+    const itemsRows = billItems.map((it) => `
       <tr>
         <td style="padding: 3px 0; text-align: left; word-break: break-word;">${escapeHtml(it.name)}</td>
         <td style="padding: 3px 0; text-align: center;">${escapeHtml(it.qty)}</td>
@@ -745,6 +748,23 @@ export default function PetpoojaPOSPage() {
       ? `PAID • SPLIT (Cash ₹${splitDetails.cash} + UPI ₹${splitDetails.upi})`
       : payMethod ? `PAID • ${payMethod}` : '';
     const upiPayAmt = (payMethod === 'SPLIT' && splitDetails) ? splitDetails.upi : gTotal;
+
+    const sentViaQz = await printFinalCustomerBill({
+      invoiceNumber: invoiceNo,
+      tableNumber,
+      timestamp: now.toISOString(),
+      items: billItems,
+      subtotal: subTot,
+      discount: discAmt,
+      tax: gstAmt,
+      serviceCharge: scAmt,
+      grandTotal: gTotal,
+      paymentMethod: payMethod,
+    });
+    if (sentViaQz) return;
+
+    const printWindow = window.open('', '', 'width=420,height=700');
+    if (!printWindow) return toast.error('Please allow popups to print receipts');
 
     printWindow.document.write(`
       <!DOCTYPE html>
@@ -902,7 +922,7 @@ export default function PetpoojaPOSPage() {
       price: Number(c.item?.price ?? c.price ?? 0),
     }));
 
-    dispatchSplitKotPrint({
+    dispatchKitchenKotPrint({
       orderNumber,
       tableNumber,
       items: kotItems,

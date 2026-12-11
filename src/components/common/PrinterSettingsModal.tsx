@@ -180,7 +180,7 @@ export function PrinterSettingsPanel({ onSaved }: { onSaved?: (settings: Printer
               Kitchen Printer Target
             </h3>
             <p className="text-xs text-gray-500">
-              Prints Kitchen KOT ONLY (Order #, Table, Time, Items, Qty, Chef Notes — NO prices).
+              Prints Kitchen KOT ONLY when order is punched.
             </p>
           </div>
         </div>
@@ -236,7 +236,7 @@ export function PrinterSettingsPanel({ onSaved }: { onSaved?: (settings: Printer
               Billing Counter Printer Target
             </h3>
             <p className="text-xs text-gray-500">
-              Prints Counter KOT Copy (Order #, Table, Time, Items, Qty, Unit Prices & Subtotal).
+              Prints Final Customer Bill ONLY when bill is generated.
             </p>
           </div>
         </div>

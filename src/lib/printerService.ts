@@ -155,6 +155,19 @@ export interface KotPayload {
   returnPath?: string;
 }
 
+export interface FinalBillPayload {
+  invoiceNumber: string;
+  tableNumber: string;
+  timestamp: string;
+  items: Array<{ name: string; qty: number; price: number }>;
+  subtotal: number;
+  discount?: number;
+  tax?: number;
+  serviceCharge?: number;
+  grandTotal: number;
+  paymentMethod?: string;
+}
+
 function escapeHtml(str: any): string {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -440,6 +453,83 @@ export function buildBillingEscPosText(payload: KotPayload): string {
   return lines.join("\n");
 }
 
+function buildFinalBillEscPosText(payload: FinalBillPayload): string {
+  const tableLabel = formatTableLabel(payload.tableNumber);
+  const timeStr = formatTimestamp(payload.timestamp);
+  const discount = Number(payload.discount) || 0;
+  const tax = Number(payload.tax) || 0;
+  const serviceCharge = Number(payload.serviceCharge) || 0;
+  const lines = [
+    "\x1B\x40",
+    "        HOTEL WHITE BLISS",
+    "  Pure Veg Multicuisine Restaurant",
+    "------------------------------------------",
+    `BILL #${payload.invoiceNumber}`,
+    `${tableLabel} | ${timeStr}`,
+    "------------------------------------------",
+    "ITEM                 QTY  RATE     AMOUNT",
+    ...payload.items.map((item) => {
+      const qty = Number(item.qty) || 0;
+      const rate = Number(item.price) || 0;
+      const amount = qty * rate;
+      return `${item.name.slice(0, 20).padEnd(20)} ${String(qty).padStart(3)} ${rate.toFixed(2).padStart(8)} ${amount.toFixed(2).padStart(9)}`;
+    }),
+    "------------------------------------------",
+    `SUBTOTAL:                         Rs.${payload.subtotal.toFixed(2)}`,
+    ...(discount > 0 ? [`DISCOUNT:                         -Rs.${discount.toFixed(2)}`] : []),
+    ...(tax > 0 ? [`GST/TAX:                           Rs.${tax.toFixed(2)}`] : []),
+    ...(serviceCharge > 0
+      ? [`SERVICE CHARGE:                   Rs.${serviceCharge.toFixed(2)}`]
+      : []),
+    "------------------------------------------",
+    `GRAND TOTAL:                      Rs.${payload.grandTotal.toFixed(2)}`,
+    ...(payload.paymentMethod ? [`PAYMENT: ${payload.paymentMethod}`] : []),
+    "------------------------------------------",
+    "       Thank you! Please visit again!",
+    "\n\n\n\n",
+    "\x1D\x56\x00",
+  ];
+  return lines.join("\n");
+}
+
+export function buildFinalBillHtml(payload: FinalBillPayload): string {
+  const tableLabel = formatTableLabel(payload.tableNumber);
+  const timeStr = formatTimestamp(payload.timestamp);
+  const discount = Number(payload.discount) || 0;
+  const tax = Number(payload.tax) || 0;
+  const serviceCharge = Number(payload.serviceCharge) || 0;
+  const rows = payload.items
+    .map((item) => {
+      const qty = Number(item.qty) || 0;
+      const rate = Number(item.price) || 0;
+      return `<tr><td>${escapeHtml(item.name)}</td><td>${qty}</td><td>₹${rate.toFixed(2)}</td><td>₹${(qty * rate).toFixed(2)}</td></tr>`;
+    })
+    .join("");
+
+  return `<!DOCTYPE html><html><head><title>Customer Bill ${escapeHtml(payload.invoiceNumber)}</title><style>
+    @page { margin:0; size:80mm auto } body{font-family:monospace;width:72mm;margin:0 auto;padding:10px;font-size:12px;color:#000}
+    .center{text-align:center}.bold{font-weight:bold}.divider{border-top:1px dashed #000;margin:8px 0}
+    table{width:100%;border-collapse:collapse} th,td{padding:3px 0} th{border-top:1px dashed #000;border-bottom:1px dashed #000}
+    .row{display:flex;justify-content:space-between;margin:3px 0}.total{font-size:16px;font-weight:bold}
+  </style></head><body>
+    <div class="center bold" style="font-size:18px">HOTEL WHITE BLISS</div>
+    <div class="center">Pure Veg Multicuisine Restaurant</div><div class="divider"></div>
+    <div class="center bold">CUSTOMER BILL</div>
+    <div class="row"><span>Bill #${escapeHtml(payload.invoiceNumber)}</span><span>${escapeHtml(tableLabel)}</span></div>
+    <div class="row"><span>Timestamp</span><span>${escapeHtml(timeStr)}</span></div><div class="divider"></div>
+    <table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="divider"></div>
+    <div class="row"><span>Subtotal</span><span>₹${payload.subtotal.toFixed(2)}</span></div>
+    ${discount > 0 ? `<div class="row"><span>Discount</span><span>-₹${discount.toFixed(2)}</span></div>` : ""}
+    ${tax > 0 ? `<div class="row"><span>GST / Tax</span><span>₹${tax.toFixed(2)}</span></div>` : ""}
+    ${serviceCharge > 0 ? `<div class="row"><span>Service Charge</span><span>₹${serviceCharge.toFixed(2)}</span></div>` : ""}
+    <div class="divider"></div><div class="row total"><span>GRAND TOTAL</span><span>₹${payload.grandTotal.toFixed(2)}</span></div>
+    ${payload.paymentMethod ? `<div class="center bold">${escapeHtml(payload.paymentMethod)}</div>` : ""}
+    <div class="divider"></div><div class="center">Thank you! Please visit again!</div>
+    <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script>
+  </body></html>`;
+}
+
 export function openBrowserPrintWindow(html: string): boolean {
   if (typeof window === "undefined") return false;
   const printWindow = window.open("", "_blank", "width=390,height=560");
@@ -524,104 +614,55 @@ export function showManualReprintToast(
 }
 
 /**
- * Dispatches split KOT printing into two independent jobs:
- * - Job 1 (target: "KITCHEN") -> routed to kitchenPrinter via QZ Tray WSS 8181 (no prices)
- * - Job 2 (target: "BILLING") -> routed to billingPrinter via QZ Tray WSS 8181 (with unit prices & subtotal)
+ * Dispatches a KOT strictly to the configured Kitchen Printer.
  */
-export async function dispatchSplitKotPrint(
-  payload: KotPayload,
-  options?: { targets?: ("KITCHEN" | "BILLING")[] }
-): Promise<{ kitchenOk: boolean; billingOk: boolean }> {
+export async function dispatchKitchenKotPrint(
+  payload: KotPayload
+): Promise<{ kitchenOk: boolean }> {
   const settings = loadPrinterSettings();
-  const targets = options?.targets || ["KITCHEN", "BILLING"];
-  const runKitchen = targets.includes("KITCHEN");
-  const runBilling = targets.includes("BILLING");
-
   const kitchenHtml = buildKitchenKotHtml(payload);
-  const billingHtml = buildBillingKotHtml(payload);
 
   if (settings.silentBridgeEnabled) {
-    const jobs: Promise<void>[] = [];
-    const jobNames: ("KITCHEN" | "BILLING")[] = [];
-
-    if (runKitchen) {
-      jobNames.push("KITCHEN");
-      jobs.push(printViaQZTray(settings.kitchenPrinter, buildKitchenEscPosText(payload)));
-    }
-
-    if (runBilling) {
-      jobNames.push("BILLING");
-      jobs.push(printViaQZTray(settings.billingPrinter, buildBillingEscPosText(payload)));
-    }
-
-    const results = await Promise.allSettled(jobs);
-    let kitchenOk = !runKitchen;
-    let billingOk = !runBilling;
-    const failedLabels: string[] = [];
-
-    results.forEach((res, idx) => {
-      const target = jobNames[idx];
-      if (res.status === "fulfilled") {
-        if (target === "KITCHEN") kitchenOk = true;
-        if (target === "BILLING") billingOk = true;
-      } else {
-        failedLabels.push(
-          target === "KITCHEN"
-            ? `Kitchen (${settings.kitchenPrinter})`
-            : `Billing (${settings.billingPrinter})`
-        );
-      }
-    });
-
-    if (failedLabels.length > 0) {
+    try {
+      await printViaQZTray(settings.kitchenPrinter, buildKitchenEscPosText(payload));
+      toast.success(`Sent silently via QZ Tray to ${settings.kitchenPrinter}`, {
+        icon: "🖨️",
+        duration: 2500,
+      });
+      return { kitchenOk: true };
+    } catch {
       showManualReprintToast(
-        `QZ Tray unreachable or failed for ${failedLabels.join(" & ")}. Use manual reprint below:`,
+        `QZ Tray unreachable or failed for Kitchen (${settings.kitchenPrinter}). Use manual reprint below:`,
         kitchenHtml,
-        billingHtml,
-        { showKitchen: !kitchenOk || runKitchen, showBilling: !billingOk || runBilling }
+        "",
+        { showKitchen: true, showBilling: false }
       );
-    } else {
-      toast.success(
-        runKitchen && runBilling
-          ? `Sent silently via QZ Tray to ${settings.kitchenPrinter} & ${settings.billingPrinter}`
-          : `Sent silently via QZ Tray to ${runKitchen ? settings.kitchenPrinter : settings.billingPrinter}`,
-        { icon: "🖨️", duration: 2500 }
-      );
+      return { kitchenOk: false };
     }
-
-    return { kitchenOk, billingOk };
   }
 
-  // Standard browser window.print() fallback mode
-  let kitchenOk = !runKitchen;
-  let billingOk = !runBilling;
-
-  if (runKitchen) {
-    kitchenOk = openBrowserPrintWindow(kitchenHtml);
-  }
-
-  if (runBilling) {
-    if (runKitchen) {
-      billingOk = openBrowserPrintWindow(billingHtml);
-      if (!billingOk) {
-        showManualReprintToast(
-          "Kitchen KOT opened. Click below to print the Billing Counter KOT copy:",
-          kitchenHtml,
-          billingHtml,
-          { showKitchen: true, showBilling: true }
-        );
-      }
-    } else {
-      billingOk = openBrowserPrintWindow(billingHtml);
-      if (!billingOk) {
-        toast.error("Please allow popups to print Billing KOT");
-      }
-    }
-  } else if (runKitchen && !kitchenOk) {
+  const kitchenOk = openBrowserPrintWindow(kitchenHtml);
+  if (!kitchenOk) {
     toast.error("Please allow popups to print Kitchen KOT");
   }
 
-  return { kitchenOk, billingOk };
+  return { kitchenOk };
+}
+
+export async function printFinalCustomerBill(payload: FinalBillPayload): Promise<boolean> {
+  const settings = loadPrinterSettings();
+  if (!settings.silentBridgeEnabled) return false;
+
+  try {
+    await printViaQZTray(settings.billingPrinter, buildFinalBillEscPosText(payload));
+    toast.success(`Final bill sent via QZ Tray to ${settings.billingPrinter}`, {
+      icon: "🧾",
+      duration: 2500,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function sendTestPrint(
@@ -642,31 +683,53 @@ export async function sendTestPrint(
   };
 
   const kitchenHtml = buildKitchenKotHtml(samplePayload);
-  const billingHtml = buildBillingKotHtml(samplePayload);
-  const html = target === "KITCHEN" ? kitchenHtml : billingHtml;
-  const rawText =
-    target === "KITCHEN" ? buildKitchenEscPosText(samplePayload) : buildBillingEscPosText(samplePayload);
   const printer = target === "KITCHEN" ? settings.kitchenPrinter : settings.billingPrinter;
 
   if (settings.silentBridgeEnabled) {
     try {
+      const rawText =
+        target === "KITCHEN"
+          ? buildKitchenEscPosText(samplePayload)
+          : buildFinalBillEscPosText({
+              invoiceNumber: "TEST-BILL-01",
+              tableNumber: "1",
+              timestamp: samplePayload.timestamp || new Date().toISOString(),
+              items: samplePayload.items,
+              subtotal: 390,
+              tax: 19.5,
+              grandTotal: 409.5,
+              paymentMethod: "CASH",
+            });
       await printViaQZTray(printer, rawText);
       toast.success(`Test print sent via QZ Tray to ${printer}`, { icon: "✅" });
       return true;
     } catch {
-      showManualReprintToast(
-        `QZ Tray failed for ${printer} (WSS 8181). Test with browser print:`,
-        kitchenHtml,
-        billingHtml,
-        { showKitchen: target === "KITCHEN", showBilling: target === "BILLING" }
-      );
-      return false;
+      if (target === "KITCHEN") {
+        showManualReprintToast(
+          `QZ Tray failed for ${printer} (WSS 8181). Test with browser print:`,
+          kitchenHtml,
+          "",
+          { showKitchen: true, showBilling: false }
+        );
+        return false;
+      }
     }
-  } else {
-    const ok = openBrowserPrintWindow(html);
-    if (!ok) {
-      toast.error("Please allow popups to preview Test Print");
-    }
-    return ok;
   }
+
+  const html =
+    target === "KITCHEN"
+      ? kitchenHtml
+      : buildFinalBillHtml({
+          invoiceNumber: "TEST-BILL-01",
+          tableNumber: "1",
+          timestamp: samplePayload.timestamp || new Date().toISOString(),
+          items: samplePayload.items,
+          subtotal: 390,
+          tax: 19.5,
+          grandTotal: 409.5,
+          paymentMethod: "CASH",
+        });
+  const ok = openBrowserPrintWindow(html);
+  if (!ok) toast.error("Please allow popups to preview Test Print");
+  return ok;
 }
