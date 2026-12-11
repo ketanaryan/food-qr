@@ -25,6 +25,7 @@ import { openWhatsApp, formatBillWhatsAppMessage } from "@/lib/whatsapp";
 import StationSecurityGuard, { lockCurrentStation } from "@/components/common/StationSecurityGuard";
 import PrinterSettingsModal from "@/components/common/PrinterSettingsModal";
 import { dispatchKitchenKotPrint, printFinalCustomerBill } from "@/lib/printerService";
+import { generateShortCode } from "@/lib/menuSource";
 
 const DEFAULT_CAPTAINS = [
   "Cashier Counter",
@@ -108,7 +109,12 @@ export default function PetpoojaPOSPage() {
   // Orders Data
   const [orders, setOrders] = useState<any[]>([]);
   const [settledOrders, setSettledOrders] = useState<any[]>([]);
-  const [menuItems, setMenuItems] = useState<any[]>(DEFAULT_MENU_ITEMS);
+  const [menuItems, setMenuItems] = useState<any[]>(
+    DEFAULT_MENU_ITEMS.map((item: any) => ({
+      ...item,
+      short_code: item.short_code || generateShortCode(item.name),
+    }))
+  );
   const [loading, setLoading] = useState(true);
 
   // Digital Clock
@@ -137,6 +143,7 @@ export default function PetpoojaPOSPage() {
   // Financial Adjustment State
   const [discountPercent, setDiscountPercent] = useState<number>(0);
   const [customDiscountAmt, setCustomDiscountAmt] = useState<number>(0);
+  const [discountMode, setDiscountMode] = useState<"percent" | "flat">("percent");
   const [discountReason, setDiscountReason] = useState<string>("Owner Comp");
   const [applyServiceCharge, setApplyServiceCharge] = useState<boolean>(true);
 
@@ -341,7 +348,10 @@ export default function PetpoojaPOSPage() {
             name: d.name,
             category: d.section || d.category || "Main Course",
             price: Number(d.price),
-            isVeg: d.isVeg !== false
+            isVeg: d.isVeg !== false,
+            short_code: d.short_code || generateShortCode(d.name),
+            short_code_2: d.short_code_2,
+            ignore_discount: d.ignore_discount === true,
           }));
           setMenuItems(formatted);
           return;
@@ -356,7 +366,8 @@ export default function PetpoojaPOSPage() {
         name: d.name,
         category: d.category || "Main Course",
         price: Number(d.price),
-        isVeg: d.isVeg !== false
+        isVeg: d.isVeg !== false,
+        short_code: d.short_code || generateShortCode(d.name),
       }));
       setMenuItems(formatted);
     }
@@ -489,15 +500,48 @@ export default function PetpoojaPOSPage() {
   const cartItems = Object.values(cart);
   const cartItemCount = cartItems.reduce((acc, c) => acc + c.qty, 0);
   const cartSubtotal = cartItems.reduce((acc, c) => acc + (c.item.price * c.qty), 0);
+  const cartDiscountableSubtotal = cartItems.reduce(
+    (acc, c) => acc + (c.item.ignore_discount === true ? 0 : c.item.price * c.qty),
+    0
+  );
 
   // Financial calculations for Active Selected Table or Quick Cart
   const activeGroup = selectedTable ? tableGroups[selectedTable] : null;
   const runningSubtotal = activeGroup ? activeGroup.total : 0;
   const combinedSubtotal = runningSubtotal + cartSubtotal;
-
-  const calculatedDiscount = discountPercent > 0 
-    ? Math.round((combinedSubtotal * discountPercent) / 100)
-    : customDiscountAmt;
+  const runningDiscountableSubtotal = activeGroup
+    ? activeGroup.orders.reduce((sum: number, order: any) => {
+        let parsed: any[] = [];
+        try {
+          parsed = typeof order.items === "string" ? JSON.parse(order.items) : order.items;
+        } catch {}
+        if (!Array.isArray(parsed)) parsed = [];
+        const food = parsed.filter((item: any) =>
+          item &&
+          item.id !== "NOTE" &&
+          item.id !== "SETTLEMENT_INFO" &&
+          item.id !== "PAYMENT_METHOD" &&
+          item.id !== "CUSTOMER_INFO"
+        );
+        const parsedSubtotal = food.reduce(
+          (lineSum: number, item: any) =>
+            lineSum + Number(item.price || 0) * Number(item.qty || item.quantity || 1),
+          0
+        );
+        if (parsedSubtotal <= 0) return sum + Number(order.total_amount || 0);
+        return sum + food.reduce(
+          (lineSum: number, item: any) =>
+            item.ignore_discount === true
+              ? lineSum
+              : lineSum + Number(item.price || 0) * Number(item.qty || item.quantity || 1),
+          0
+        );
+      }, 0)
+    : 0;
+  const discountableSubtotal = runningDiscountableSubtotal + cartDiscountableSubtotal;
+  const calculatedDiscount = discountMode === "percent"
+    ? Math.min(discountableSubtotal, Math.round((discountableSubtotal * discountPercent) / 100))
+    : Math.min(discountableSubtotal, customDiscountAmt);
 
   const discountedSubtotal = Math.max(0, combinedSubtotal - calculatedDiscount);
   const acFull = acAmount(discountedSubtotal, billing);
@@ -519,7 +563,8 @@ export default function PetpoojaPOSPage() {
       name: c.item.name,
       price: c.item.price,
       qty: c.qty,
-      image: null
+      image: null,
+      ignore_discount: c.item.ignore_discount === true
     }));
 
     if (cookingNotes.trim()) {
@@ -528,7 +573,8 @@ export default function PetpoojaPOSPage() {
         name: `Kitchen Note (${selectedCaptain}): ${cookingNotes.trim()}`,
         price: 0,
         qty: 1,
-        image: null
+        image: null,
+        ignore_discount: false,
       });
     }
 
@@ -708,9 +754,20 @@ export default function PetpoojaPOSPage() {
     // Sequential GST invoice number from the server (same number every time for this bill)
     let invoiceNo = `HWB-${String(orderNum).padStart(4, '0')}`;
     try {
-      const ir = await fetch('/api/orders/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderIds: groupOrders.map((o: any) => o.id) }) });
+      const ir = await fetch('/api/orders/invoice', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderIds: groupOrders.map((o: any) => o.id),
+          discountMode,
+          discountValue: discountMode === 'percent' ? discountPercent : customDiscountAmt,
+        }),
+      });
       const ij = await ir.json();
       if (ij?.success && ij.invoiceNo) invoiceNo = ij.invoiceNo;
+      if (ij?.success && Number.isFinite(Number(ij.discountAmount))) {
+        discAmt = Number(ij.discountAmount);
+      }
     } catch {}
 
     const isDelivery = String(tableNumber || '').match(/^(Swiggy|Zomato|Takeaway)/i);
@@ -815,7 +872,6 @@ export default function PetpoojaPOSPage() {
           </div>
           <div class="text-center">
             <div class="header-title">Hotel White Bliss</div>
-            <div class="header-sub" style="font-weight: bold; color: #15803d;">Pure Veg Multicuisine Restaurant & Banquets</div>
             <div class="header-sub">Dnyaneshwar Nagar, Pathardi Phata, Nashik 422009</div>
             <div class="header-sub">GSTIN: 27AABCH1234F1Z5 • FSSAI: 11521045000123</div>
             <div class="header-sub">Contact: +91 7499934257</div>
@@ -995,16 +1051,39 @@ export default function PetpoojaPOSPage() {
   };
 
   // Filtered Menu Items
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const exactShortCodeMatch = normalizedSearch
+    ? menuItems.find(item =>
+        String(item.short_code || "").toLowerCase() === normalizedSearch ||
+        String(item.short_code_2 || "").toLowerCase() === normalizedSearch
+      )
+    : undefined;
   const filteredMenuItems = menuItems.filter(item => {
     const matchesCategory = activeCategory === "ALL" || item.category === activeCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = !normalizedSearch ||
+      item.name.toLowerCase().includes(normalizedSearch) ||
+      String(item.short_code || "").toLowerCase().includes(normalizedSearch) ||
+      String(item.short_code_2 || "").toLowerCase().includes(normalizedSearch);
     const matchesVeg = vegFilter === "ALL" 
       ? true 
       : vegFilter === "VEG" 
       ? item.isVeg 
       : !item.isVeg;
-    return matchesCategory && matchesSearch && matchesVeg;
+    return (matchesCategory || exactShortCodeMatch?.id === item.id) && matchesSearch && matchesVeg;
+  }).sort((a, b) => {
+    const aExact = exactShortCodeMatch?.id === a.id ? 1 : 0;
+    const bExact = exactShortCodeMatch?.id === b.id ? 1 : 0;
+    return bExact - aExact;
   });
+
+  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    const topMatch = exactShortCodeMatch || (filteredMenuItems.length === 1 ? filteredMenuItems[0] : undefined);
+    if (!topMatch) return;
+    event.preventDefault();
+    addToCart(topMatch);
+    setSearchQuery("");
+  };
 
   return (
     <StationSecurityGuard stationName="POS & Billing Desk" stationRole="Cashier & Counter Staff">
@@ -1585,9 +1664,10 @@ export default function PetpoojaPOSPage() {
                       <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={14} />
                       <input
                         type="text"
-                        placeholder="Search dishes (e.g. Naan, Paneer, Biryani)..."
+                        placeholder="Search dishes or short code (e.g. mb, bc)..."
                         value={searchQuery}
                         onChange={e => setSearchQuery(e.target.value)}
+                        onKeyDown={handleSearchKeyDown}
                         className="w-full pl-8 pr-7 py-2 text-xs bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-gray-900 font-medium"
                       />
                       {searchQuery && (
@@ -1673,6 +1753,11 @@ export default function PetpoojaPOSPage() {
                             <div className="font-extrabold text-xs sm:text-sm text-gray-900 leading-tight">
                               {item.name}
                             </div>
+                            {(item.short_code || item.short_code_2) && (
+                              <span className="inline-flex mt-1 text-[9px] font-mono font-bold text-gray-500 bg-gray-100 px-1.5 py-0.5 rounded">
+                                [{String(item.short_code || item.short_code_2).toUpperCase()}]
+                              </span>
+                            )}
                           </div>
 
                           <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-gray-100">
@@ -2017,28 +2102,80 @@ export default function PetpoojaPOSPage() {
                       <div className="flex items-center justify-between font-bold text-gray-700">
                         <span>Discount Voucher</span>
                         <span className="text-[#A18D6D] font-mono">
-                          {discountPercent > 0 ? `${discountPercent}% Off` : customDiscountAmt > 0 ? `₹${customDiscountAmt} Off` : "None"}
+                          {calculatedDiscount > 0
+                            ? discountMode === "percent"
+                              ? `${discountPercent}% Off`
+                              : `₹${calculatedDiscount} Off`
+                            : "None"}
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-5 gap-1 text-[11px] font-bold w-full max-w-full">
-                        {[0, 5, 10, 15, 20].map(pct => (
-                          <button
-                            key={pct}
-                            onClick={() => {
-                              setDiscountPercent(pct);
-                              setCustomDiscountAmt(0);
-                            }}
-                            className={`py-1.5 px-0.5 rounded-lg border text-center transition truncate text-[11px] ${
-                              discountPercent === pct && customDiscountAmt === 0
-                                ? "bg-gray-900 text-white border-gray-900 shadow-xs font-black"
-                                : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
-                            }`}
-                          >
-                            {pct === 0 ? "0%" : `${pct}%`}
-                          </button>
-                        ))}
+                      <div className="grid grid-cols-2 gap-1 p-0.5 bg-gray-100 rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => setDiscountMode("percent")}
+                          className={`py-1.5 rounded-lg font-bold ${discountMode === "percent" ? "bg-white text-gray-900 shadow" : "text-gray-500"}`}
+                        >
+                          % (Percent)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiscountMode("flat")}
+                          className={`py-1.5 rounded-lg font-bold ${discountMode === "flat" ? "bg-white text-gray-900 shadow" : "text-gray-500"}`}
+                        >
+                          ₹ (Flat Amount)
+                        </button>
                       </div>
+
+                      {discountMode === "percent" ? (
+                        <div className="space-y-1.5">
+                          <div className="grid grid-cols-5 gap-1 text-[11px] font-bold w-full max-w-full">
+                            {[0, 5, 10, 15, 20].map(pct => (
+                              <button
+                                key={pct}
+                                onClick={() => {
+                                  setDiscountPercent(pct);
+                                  setCustomDiscountAmt(0);
+                                }}
+                                className={`py-1.5 px-0.5 rounded-lg border text-center transition truncate text-[11px] ${
+                                  discountPercent === pct
+                                    ? "bg-gray-900 text-white border-gray-900 shadow-xs font-black"
+                                    : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                                }`}
+                              >
+                                {pct === 0 ? "0%" : `${pct}%`}
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={discountPercent || ""}
+                            onChange={e => setDiscountPercent(Math.min(100, Math.max(0, Number(e.target.value) || 0)))}
+                            placeholder="Custom %"
+                            className="w-full border border-gray-200 rounded-lg px-2 py-1.5 text-xs font-mono"
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-gray-500">₹</span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={discountableSubtotal}
+                            value={customDiscountAmt || ""}
+                            onChange={e =>
+                              setCustomDiscountAmt(
+                                Math.min(discountableSubtotal, Math.max(0, Number(e.target.value) || 0))
+                              )
+                            }
+                            placeholder="0"
+                            className="flex-1 border border-gray-200 rounded-lg px-2 py-1.5 text-xs font-mono"
+                          />
+                          <span className="text-[10px] text-gray-400">Max ₹{discountableSubtotal}</span>
+                        </div>
+                      )}
 
                       {billing.acEnabled && (
                         <div className="flex items-center justify-between pt-1 border-t border-gray-100">

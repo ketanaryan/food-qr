@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { inferIsVeg } from "@/lib/inferVeg";
 import { Plus, Trash2, Edit2, Image as ImageIcon, Save, X, Search, CheckCircle2, XCircle, Tag, Utensils } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
+import { generateShortCode } from "@/lib/menuSource";
 
 type MenuItem = {
   id: string;
@@ -16,6 +17,26 @@ type MenuItem = {
   section: string;
   is_available: boolean;
   is_veg?: boolean;
+  short_code?: string;
+  short_code_2?: string;
+  choice?: "Veg" | "Non-Veg" | "Egg";
+  dine_in?: boolean;
+  pickup?: boolean;
+  delivery?: boolean;
+  base_price?: number;
+  ac_price?: number;
+  garden_price?: number;
+  rooftop_price?: number;
+  terrace_price?: number;
+  home_delivery_price?: number;
+  ac_enabled?: boolean;
+  garden_enabled?: boolean;
+  rooftop_enabled?: boolean;
+  terrace_enabled?: boolean;
+  home_delivery_enabled?: boolean;
+  hsn_code?: string;
+  ignore_tax?: boolean;
+  ignore_discount?: boolean;
 };
 
 export default function MenuBuilder() {
@@ -84,9 +105,19 @@ export default function MenuBuilder() {
 
     const payload = {
       ...formData,
+      short_code: String(formData.short_code || generateShortCode(String(formData.name || ""))).trim().toLowerCase(),
+      short_code_2: String(formData.short_code_2 || "").trim().toLowerCase(),
+      base_price: formData.base_price ?? formData.price,
       section: finalSection,
       is_available: formData.is_available ?? true,
-      is_veg: formData.is_veg ?? inferIsVeg(String(formData.name || ''), String(finalSection || '')),
+      choice: formData.choice || "Veg",
+      is_veg: formData.choice === "Veg"
+        ? true
+        : formData.choice === "Non-Veg"
+          ? false
+          : formData.choice === "Egg"
+            ? false
+            : formData.is_veg ?? inferIsVeg(String(formData.name || ''), String(finalSection || '')),
     };
 
     try {
@@ -160,6 +191,18 @@ export default function MenuBuilder() {
       description: "",
       original_price: null,
       image_url: "",
+      choice: "Veg",
+      dine_in: true,
+      pickup: true,
+      delivery: true,
+      base_price: undefined,
+      ac_enabled: false,
+      garden_enabled: false,
+      rooftop_enabled: false,
+      terrace_enabled: false,
+      home_delivery_enabled: false,
+      ignore_tax: false,
+      ignore_discount: false,
     });
     setCustomCategory("");
     setEditingId("new");
@@ -301,29 +344,61 @@ export default function MenuBuilder() {
                     />
                   </div>
 
-                  {/* Price */}
+                  {/* Short Codes */}
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Selling Price (₹)</label>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Short Code</label>
                     <input
-                      type="number"
+                      type="text"
                       className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold text-gray-800 focus:border-amber-500 outline-none"
-                      value={formData.price ?? ''}
-                      onChange={e => setFormData({...formData, price: parseFloat(e.target.value)})}
-                      placeholder="e.g. 290"
+                      value={formData.short_code || ""}
+                      onChange={e => setFormData({ ...formData, short_code: e.target.value })}
+                      placeholder={generateShortCode(String(formData.name || ""))}
                     />
                   </div>
 
-                  {/* Veg / Non-Veg */}
                   <div>
-                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Food Type</label>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Short Code 2 (Optional)</label>
+                    <input
+                      type="text"
+                      className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold text-gray-800 focus:border-amber-500 outline-none"
+                      value={formData.short_code_2 || ""}
+                      onChange={e => setFormData({ ...formData, short_code_2: e.target.value })}
+                      placeholder="Optional alternate code"
+                    />
+                  </div>
+
+                  {/* Choice */}
+                  <div>
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Choice</label>
                     <select
-                      value={(formData.is_veg ?? inferIsVeg(String(formData.name || ""), String(formData.section || ""))) ? "veg" : "nonveg"}
-                      onChange={e => setFormData({ ...formData, is_veg: e.target.value === "veg" })}
+                      value={formData.choice || "Veg"}
+                      onChange={e => setFormData({ ...formData, choice: e.target.value as "Veg" | "Non-Veg" | "Egg" })}
                       className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold text-gray-800 focus:border-amber-500 outline-none bg-white"
                     >
-                      <option value="veg">🟢 Veg</option>
-                      <option value="nonveg">🔴 Non-Veg</option>
+                      <option value="Veg">🟢 Veg</option>
+                      <option value="Non-Veg">🔴 Non-Veg</option>
+                      <option value="Egg">🥚 Egg</option>
                     </select>
+                  </div>
+
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Order Types</label>
+                    <div className="flex flex-wrap gap-2">
+                      {([
+                        ["dine_in", "Dine In"],
+                        ["pickup", "Pick Up"],
+                        ["delivery", "Delivery"],
+                      ] as const).map(([field, label]) => (
+                        <label key={field} className="flex items-center gap-2 border rounded-xl px-3 py-2 text-sm font-bold text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={formData[field] !== false}
+                            onChange={e => setFormData({ ...formData, [field]: e.target.checked })}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
                   </div>
 
                   {/* Original Price */}
@@ -338,6 +413,100 @@ export default function MenuBuilder() {
                       onChange={e => setFormData({...formData, original_price: e.target.value ? parseFloat(e.target.value) : null})}
                       placeholder="e.g. 350"
                     />
+                  </div>
+
+                  {/* Pricing & Tax */}
+                  <div className="md:col-span-2 border-t pt-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-black text-gray-900">Pricing & Tax</h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const base = Number(formData.base_price ?? formData.price ?? 0);
+                          setFormData({
+                            ...formData,
+                            ac_price: base,
+                            garden_price: base,
+                            rooftop_price: base,
+                            terrace_price: base,
+                            home_delivery_price: base,
+                          });
+                        }}
+                        className="text-xs font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg"
+                      >
+                        Apply base price to all
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">Base Item Price (₹)</label>
+                        <input
+                          type="number"
+                          className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold"
+                          value={formData.base_price ?? formData.price ?? ""}
+                          onChange={e => {
+                            const value = e.target.value ? parseFloat(e.target.value) : undefined;
+                            setFormData({ ...formData, base_price: value, price: value });
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">HSN Code</label>
+                        <input
+                          type="text"
+                          className="w-full border-2 border-gray-200 rounded-xl p-2.5 text-sm font-bold"
+                          value={formData.hsn_code || ""}
+                          onChange={e => setFormData({ ...formData, hsn_code: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    {([
+                      ["ac", "AC", "ac_price", "ac_enabled"],
+                      ["garden", "Garden", "garden_price", "garden_enabled"],
+                      ["rooftop", "RoofTop", "rooftop_price", "rooftop_enabled"],
+                      ["terrace", "Terrace", "terrace_price", "terrace_enabled"],
+                      ["home_delivery", "Home Delivery", "home_delivery_price", "home_delivery_enabled"],
+                    ] as const).map(([key, label, priceField, enabledField]) => (
+                      <div key={key} className="grid grid-cols-[1fr_120px] gap-2 items-center">
+                        <label className="flex items-center gap-2 text-sm font-bold text-gray-700">
+                          <input
+                            type="checkbox"
+                            checked={formData[enabledField] === true}
+                            onChange={e => setFormData({ ...formData, [enabledField]: e.target.checked })}
+                          />
+                          {label}
+                        </label>
+                        <input
+                          type="number"
+                          disabled={!formData[enabledField]}
+                          className="border-2 border-gray-200 rounded-xl p-2 text-sm font-bold disabled:bg-gray-100"
+                          value={formData[priceField] ?? ""}
+                          onChange={e => setFormData({
+                            ...formData,
+                            [priceField]: e.target.value ? parseFloat(e.target.value) : undefined,
+                          })}
+                          placeholder="₹"
+                        />
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-4">
+                      <label className="flex items-center gap-2 text-sm font-bold text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={formData.ignore_tax === true}
+                          onChange={e => setFormData({ ...formData, ignore_tax: e.target.checked })}
+                        />
+                        Ignore Tax
+                      </label>
+                      <label className="flex items-center gap-2 text-sm font-bold text-gray-700">
+                        <input
+                          type="checkbox"
+                          checked={formData.ignore_discount === true}
+                          onChange={e => setFormData({ ...formData, ignore_discount: e.target.checked })}
+                        />
+                        Ignore Discount
+                      </label>
+                    </div>
                   </div>
 
                   {/* Availability */}

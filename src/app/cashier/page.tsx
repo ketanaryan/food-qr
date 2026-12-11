@@ -422,7 +422,6 @@ export default function CashierDashboard() {
           <!-- Brand Header -->
           <div class="text-center">
             <div class="header-title">Hotel White Bliss</div>
-            <div class="header-sub" style="font-weight: bold; color: #15803d;">Pure Veg Multicuisine Restaurant & Banquets</div>
             <div class="header-sub">Dnyaneshwar Nagar, Pathardi Phata, Nashik 422009</div>
             <div class="header-sub">GSTIN: 27AABCH1234F1Z5 • FSSAI: 11521045000123</div>
             <div class="header-sub">Contact: +91 7499934257</div>

@@ -504,7 +504,6 @@ function buildFinalBillEscPosText(payload: FinalBillPayload): string {
   const lines = [
     "\x1B\x40",
     "        HOTEL WHITE BLISS",
-    "  Pure Veg Multicuisine Restaurant",
     "------------------------------------------",
     `BILL #${payload.invoiceNumber}`,
     `${tableLabel} | ${timeStr}`,
@@ -555,7 +554,7 @@ export function buildFinalBillHtml(payload: FinalBillPayload): string {
     .row{display:flex;justify-content:space-between;margin:3px 0}.total{font-size:16px;font-weight:bold}
   </style></head><body>
     <div class="center bold" style="font-size:18px">HOTEL WHITE BLISS</div>
-    <div class="center">Pure Veg Multicuisine Restaurant</div><div class="divider"></div>
+    <div class="divider"></div>
     <div class="center bold">CUSTOMER BILL</div>
     <div class="row"><span>Bill #${escapeHtml(payload.invoiceNumber)}</span><span>${escapeHtml(tableLabel)}</span></div>
     <div class="row"><span>Timestamp</span><span>${escapeHtml(timeStr)}</span></div><div class="divider"></div>

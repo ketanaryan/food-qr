@@ -72,7 +72,14 @@ export async function POST(req: Request) {
     const sanitizeMenuData = (input: any) => {
       if (!input || typeof input !== 'object') return {};
       const allowed: Record<string, any> = {};
-      const validFields = ['name', 'price', 'category', 'section', 'description', 'image', 'image_url', 'original_price', 'is_veg', 'is_available', 'prep_time'];
+      const validFields = [
+        'name', 'price', 'base_price', 'category', 'section', 'description', 'image', 'image_url',
+        'original_price', 'is_veg', 'is_available', 'prep_time', 'short_code', 'short_code_2',
+        'choice', 'dine_in', 'pickup', 'delivery', 'ac_price', 'garden_price', 'rooftop_price',
+        'terrace_price', 'home_delivery_price', 'ac_enabled', 'garden_enabled',
+        'rooftop_enabled', 'terrace_enabled', 'home_delivery_enabled', 'hsn_code',
+        'ignore_tax', 'ignore_discount',
+      ];
       for (const field of validFields) {
         if (input[field] !== undefined) {
           allowed[field] = input[field];

@@ -55,6 +55,17 @@ function foodSubtotal(items: any[]): number {
   return total;
 }
 
+function discountableSubtotal(items: any[]): number {
+  let total = 0;
+  for (const i of items) {
+    if (!i || META_ITEM_IDS.has(String(i.id)) || i.ignore_discount === true) continue;
+    const price = Number(i.price);
+    const qty = Number(i.qty ?? i.quantity ?? 1);
+    if (Number.isFinite(price) && Number.isFinite(qty) && price >= 0 && qty > 0) total += price * qty;
+  }
+  return total;
+}
+
 function fail(message: string, status: number) {
   return NextResponse.json({ success: false, message }, { status });
 }
@@ -211,8 +222,11 @@ export async function POST(req: Request) {
       // totals are never trusted; only the discount / service-charge *choices* are used.
       const billable = dbOrders.filter(o => o.status !== 'rejected');
       const subtotal = Math.round(billable.reduce((sum, o) => sum + foodSubtotal(parseItems(o.items)), 0));
-      const cleanDiscount = Math.min(subtotal, Math.max(0, Math.round(Number(discount) || 0)));
-      if (!isOwner && subtotal > 0 && cleanDiscount * 100 > subtotal * STAFF_MAX_DISCOUNT_PCT) {
+      const discountable = Math.round(
+        billable.reduce((sum, o) => sum + discountableSubtotal(parseItems(o.items)), 0)
+      );
+      const cleanDiscount = Math.min(discountable, Math.max(0, Math.round(Number(discount) || 0)));
+      if (!isOwner && discountable > 0 && cleanDiscount * 100 > discountable * STAFF_MAX_DISCOUNT_PCT) {
         return fail(`Discount above ${STAFF_MAX_DISCOUNT_PCT}% needs owner approval. Ask the owner to log in or apply it.`, 403);
       }
       const net = subtotal - cleanDiscount;

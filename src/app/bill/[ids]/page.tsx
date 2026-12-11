@@ -514,9 +514,6 @@ export default function BillViewer({ params }: { params: Promise<{ ids: string }
           <h1 className="font-playfair text-2xl font-bold tracking-wider text-[#F3EFE6]">
             HOTEL WHITE BLISS
           </h1>
-          <p className="text-[11px] font-semibold text-[#A18D6D] tracking-widest uppercase mt-0.5">
-            Pure Veg Multicuisine Restaurant & Banquets
-          </p>
           <p className="text-[11px] text-stone-400 mt-2 max-w-xs mx-auto leading-relaxed">
             Dnyaneshwar Nagar, Pathardi Phata, Nashik 422009
           </p>
