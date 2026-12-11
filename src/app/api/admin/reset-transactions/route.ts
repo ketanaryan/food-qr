@@ -32,7 +32,8 @@ async function countRows(sb: any, table: string, keys?: readonly string[]) {
 }
 
 function isMissingTable(error: any) {
-  return error?.code === 'PGRST205';
+  return error?.code === 'PGRST205'
+    || /public\.app_state/i.test(String(error?.message || ''));
 }
 
 async function removeStoredBills(sb: any) {
