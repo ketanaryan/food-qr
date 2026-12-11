@@ -31,6 +31,10 @@ async function countRows(sb: any, table: string, keys?: readonly string[]) {
   return count || 0;
 }
 
+function isMissingTable(error: any) {
+  return error?.code === 'PGRST205';
+}
+
 async function removeStoredBills(sb: any) {
   const bucket = sb.storage.from('menu-images');
   let removed = 0;
@@ -67,15 +71,24 @@ export async function POST(req: Request) {
 
     const sb = getSupabaseAdmin();
     const ordersBefore = await countRows(sb, 'orders');
-    const appStateBefore = await countRows(sb, 'app_state', APP_STATE_KEYS);
+    let appStateBefore = 0;
+    let appStateMissing = false;
+    try {
+      appStateBefore = await countRows(sb, 'app_state', APP_STATE_KEYS);
+    } catch (error: any) {
+      if (!isMissingTable(error)) throw error;
+      appStateMissing = true;
+    }
 
     const storedBillsBefore = await removeStoredBills(sb);
 
     const { error: ordersError } = await sb.from('orders').delete().not('id', 'is', null);
     if (ordersError) throw ordersError;
 
-    const { error: appStateError } = await sb.from('app_state').delete().in('key', APP_STATE_KEYS);
-    if (appStateError) throw appStateError;
+    if (!appStateMissing) {
+      const { error: appStateError } = await sb.from('app_state').delete().in('key', APP_STATE_KEYS);
+      if (appStateError) throw appStateError;
+    }
 
     return NextResponse.json({
       success: true,
@@ -84,6 +97,7 @@ export async function POST(req: Request) {
         app_state_keys: appStateBefore,
         stored_bills: storedBillsBefore,
       },
+      app_state_table_missing: appStateMissing,
       preserved: [
         'menu',
         'hotel_settings',
