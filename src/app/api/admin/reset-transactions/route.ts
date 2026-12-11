@@ -3,13 +3,6 @@ import { getSupabaseAdmin } from '@/lib/serverSupabase';
 import { isOwnerAuthorized } from '@/lib/ownerAuth';
 
 const CONFIRMATION = 'RESET_TRANSACTIONAL_DATA';
-const APP_STATE_KEYS = [
-  'audit_log',
-  'day_close_reports',
-  'invoice_counter',
-  'kitchen_alerts',
-  'waiter_calls',
-] as const;
 
 function errorResponse(error: any, status = 500) {
   return NextResponse.json(
@@ -23,17 +16,10 @@ function errorResponse(error: any, status = 500) {
   );
 }
 
-async function countRows(sb: any, table: string, keys?: readonly string[]) {
-  let query = sb.from(table).select('*', { count: 'exact', head: true });
-  if (keys) query = query.in('key', keys);
-  const { count, error } = await query;
+async function countOrders(sb: any) {
+  const { count, error } = await sb.from('orders').select('*', { count: 'exact', head: true });
   if (error) throw error;
   return count || 0;
-}
-
-function isMissingTable(error: any) {
-  return error?.code === 'PGRST205'
-    || /public\.app_state/i.test(String(error?.message || ''));
 }
 
 async function removeStoredBills(sb: any) {
@@ -71,34 +57,21 @@ export async function POST(req: Request) {
     }
 
     const sb = getSupabaseAdmin();
-    const ordersBefore = await countRows(sb, 'orders');
-    let appStateBefore = 0;
-    let appStateMissing = false;
-    try {
-      appStateBefore = await countRows(sb, 'app_state', APP_STATE_KEYS);
-    } catch (error: any) {
-      if (!isMissingTable(error)) throw error;
-      appStateMissing = true;
-    }
+    const ordersBefore = await countOrders(sb);
 
     const storedBillsBefore = await removeStoredBills(sb);
 
     const { error: ordersError } = await sb.from('orders').delete().not('id', 'is', null);
     if (ordersError) throw ordersError;
 
-    if (!appStateMissing) {
-      const { error: appStateError } = await sb.from('app_state').delete().in('key', APP_STATE_KEYS);
-      if (appStateError) throw appStateError;
-    }
-
     return NextResponse.json({
       success: true,
       cleared: {
         orders: ordersBefore,
-        app_state_keys: appStateBefore,
+        app_state_keys: 0,
         stored_bills: storedBillsBefore,
       },
-      app_state_table_missing: appStateMissing,
+      app_state_table_missing: true,
       preserved: [
         'menu',
         'hotel_settings',
