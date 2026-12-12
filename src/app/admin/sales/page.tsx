@@ -27,6 +27,7 @@ export default function SalesReport() {
   const [collectionLoading, setCollectionLoading] = useState(false);
   const [collectionSaving, setCollectionSaving] = useState(false);
   const [collectionData, setCollectionData] = useState<any>(null);
+  const [manualEntryMode, setManualEntryMode] = useState(false);
   const [previousDayBalance, setPreviousDayBalance] = useState(0);
   const [cashExpense, setCashExpense] = useState(0);
   const [cashWithdrawal, setCashWithdrawal] = useState(0);
@@ -101,6 +102,7 @@ export default function SalesReport() {
 
       setCollectionData(data);
       const report = data.closedReport;
+      setManualEntryMode(report?.manual_entry === true);
       setPreviousDayBalance(Number(report?.previous_day_balance ?? report?.opening_float ?? 0));
       setCashExpense(Number(report?.cash_expense ?? report?.cash_drops ?? 0));
       setCashWithdrawal(Number(report?.cash_withdrawal ?? 0));
@@ -188,6 +190,7 @@ export default function SalesReport() {
             '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0,
           },
           notes: collectionNotes,
+          manual_entry: manualEntryMode,
         }),
       });
       const data = await res.json();
@@ -959,6 +962,26 @@ export default function SalesReport() {
                               Business day: {formatBusinessWindow()}
                             </p>
                           )}
+                          <div className="mt-3 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setManualEntryMode(false)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                                !manualEntryMode ? 'bg-white text-gray-900' : 'bg-white/10 text-white'
+                              }`}
+                            >
+                              Use System Totals
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualEntryMode(true)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                                manualEntryMode ? 'bg-amber-400 text-gray-900' : 'bg-white/10 text-white'
+                              }`}
+                            >
+                              Manual Entry
+                            </button>
+                          </div>
                         </div>
                         <button onClick={() => setCollectionOpen(false)} className="p-2 hover:bg-white/10 rounded-xl">
                           <X size={20} />
@@ -1008,7 +1031,8 @@ export default function SalesReport() {
                                             step={currency ? "0.01" : "1"}
                                             value={value}
                                             onChange={e => setter(Number(e.target.value) || 0)}
-                                            className={`w-full ${currency ? 'pl-7' : 'pl-3'} pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold`}
+                                            disabled={!manualEntryMode}
+                                            className={`w-full ${currency ? 'pl-7' : 'pl-3'} pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold disabled:bg-gray-100 disabled:text-gray-500`}
                                           />
                                         </div>
                                       </label>
@@ -1039,7 +1063,8 @@ export default function SalesReport() {
                                             min="0"
                                             value={value}
                                             onChange={e => setter(Number(e.target.value) || 0)}
-                                            className="w-full pl-7 pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold"
+                                            disabled={!manualEntryMode}
+                                            className="w-full pl-7 pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold disabled:bg-gray-100"
                                           />
                                         </div>
                                       </label>
@@ -1058,7 +1083,8 @@ export default function SalesReport() {
                                         min="0"
                                         value={physicalCash}
                                         onChange={e => setPhysicalCash(Number(e.target.value) || 0)}
-                                        className="mt-2 w-full px-3 py-2 border border-gray-300 rounded-xl text-xl font-black font-mono"
+                                        disabled={!manualEntryMode}
+                                        className="mt-2 w-full px-3 py-2 border border-gray-300 rounded-xl text-xl font-black font-mono disabled:bg-gray-100"
                                       />
                                     </label>
                                   </div>

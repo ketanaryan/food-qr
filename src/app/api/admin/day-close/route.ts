@@ -120,6 +120,7 @@ export interface DayCloseReport {
     'coins': number;
   };
   notes?: string;
+  manual_entry?: boolean;
   order_summary?: {
     success: { count: number; amount: number };
     cancelled: { count: number; amount: number };
@@ -348,7 +349,8 @@ export async function POST(req: Request) {
         '10': 0,
         'coins': 0
       },
-      notes = ''
+      notes = '',
+      manual_entry = false
     } = body;
 
     const reportDate = date || businessDate(new Date(), (await loadBilling()).dayStartHour);
@@ -396,6 +398,7 @@ export async function POST(req: Request) {
       status,
       denominations,
       notes: String(notes || '').trim(),
+      manual_entry: Boolean(manual_entry),
       order_summary,
       payment_details,
     };
