@@ -292,7 +292,7 @@ export async function GET(req: Request) {
         systemOther,
         orderSummary,
         paymentDetails,
-        defaultFloat: 2000
+        defaultFloat: 0
       },
       closedReport,
       allReports

@@ -48,7 +48,7 @@ export default function CashierDashboard() {
   const [dayCloseLoading, setDayCloseLoading] = useState(false);
   const [dayCloseSaving, setDayCloseSaving] = useState(false);
   const [dayCloseData, setDayCloseData] = useState<any>(null);
-  const [openingFloat, setOpeningFloat] = useState<number>(2000);
+  const [openingFloat, setOpeningFloat] = useState<number>(0);
   const [cashDrops, setCashDrops] = useState<number>(0);
   const [cashWithdrawal, setCashWithdrawal] = useState<number>(0);
   const [cashTopUp, setCashTopUp] = useState<number>(0);
@@ -627,7 +627,7 @@ export default function CashierDashboard() {
           setDenominations(data.closedReport.denominations || {});
           setDayCloseNotes(data.closedReport.notes || '');
         } else {
-          setOpeningFloat(data.liveStats?.defaultFloat || 2000);
+          setOpeningFloat(data.liveStats?.defaultFloat || 0);
           setDirectPhysicalCash(null);
           setDenominations({ '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0 });
           setCashDrops(0);
