@@ -98,10 +98,10 @@ async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, 
     lastError = error;
     const msg = String(error.message || '');
     const col =
-      msg.match(/Could not find the '([a-z_]+)' column of 'menu'/i)?.[1] ||
-      msg.match(/'([a-z_]+)' column/i)?.[1] ||
-      msg.match(/column "?([a-z_]+)"? of relation/i)?.[1] ||
-      msg.match(/column menu\.([a-z_]+) does not exist/i)?.[1];
+      msg.match(/Could not find the '([a-z0-9_]+)' column of 'menu'/i)?.[1] ||
+      msg.match(/'([a-z0-9_]+)' column/i)?.[1] ||
+      msg.match(/column "?([a-z0-9_]+)"? of relation/i)?.[1] ||
+      msg.match(/column menu\.([a-z0-9_]+) does not exist/i)?.[1];
     if (col && col in body && col !== 'name' && col !== 'price') { delete body[col]; continue; }
     if (mode === 'insert' && /null value in column "id"/i.test(msg)) {
       const { data } = await sb.from('menu').select('id').order('id', { ascending: false }).limit(1);
