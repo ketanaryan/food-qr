@@ -758,57 +758,32 @@ const DEFAULT_RECONCILIATION: DailyReconciliation[] = [
 ];
 
 export function defaultInventory(): InventoryStoreData {
-  return JSON.parse(JSON.stringify({
-    items: DEFAULT_INVENTORY_ITEMS,
-    purchases: DEFAULT_PURCHASES,
-    vendors: DEFAULT_VENDORS,
-    reconciliations: DEFAULT_RECONCILIATION,
-    logs: DEFAULT_LOGS,
-    recipes: DEFAULT_RECIPES,
-    purchaseOrders: DEFAULT_PURCHASE_ORDERS,
-    subRecipes: DEFAULT_SUB_RECIPES,
-    multiStageRecipes: DEFAULT_MULTI_STAGE_RECIPES,
-    internalTransfers: DEFAULT_INTERNAL_TRANSFERS
-  }));
+  return {
+    items: [],
+    purchases: [],
+    vendors: [],
+    reconciliations: [],
+    logs: [],
+    recipes: [],
+    purchaseOrders: [],
+    subRecipes: [],
+    multiStageRecipes: [],
+    internalTransfers: [],
+  };
 }
 
 function normalizeInventory(parsed: any): InventoryStoreData {
-  // Filter out old non-veg items if present from legacy runs
-  let rawItems: InventoryItem[] = Array.isArray(parsed.items) ? [...parsed.items] : [...DEFAULT_INVENTORY_ITEMS];
-  rawItems = rawItems.filter(i => !(i.name || '').toLowerCase().includes('chicken') && i.category !== ('Poultry & Meat' as any));
-  if (!rawItems.some(i => i.name.toLowerCase().includes('capsicum'))) {
-    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-capsicum')!);
-  }
-  if (!rawItems.some(i => i.name.toLowerCase().includes('cashew') || i.name.toLowerCase().includes('kaju'))) {
-    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-3')!);
-  }
-  if (!rawItems.some(i => i.name.toLowerCase().includes('mango'))) {
-    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-mango')!);
-  }
-  if (!rawItems.some(i => i.name.toLowerCase().includes('wheat'))) {
-    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-wheat')!);
-  }
-  if (!rawItems.some(i => i.name.toLowerCase().includes('pizza base'))) {
-    rawItems.push(DEFAULT_INVENTORY_ITEMS.find(i => i.id === 'inv-pizza-base')!);
-  }
-
-  const recipes = Array.isArray(parsed.recipes) && parsed.recipes.length > 0 ? parsed.recipes : DEFAULT_RECIPES;
-  const purchaseOrders = Array.isArray(parsed.purchaseOrders) && parsed.purchaseOrders.length > 0 ? parsed.purchaseOrders : DEFAULT_PURCHASE_ORDERS;
-  const subRecipes = Array.isArray(parsed.subRecipes) && parsed.subRecipes.length > 0 ? parsed.subRecipes : DEFAULT_SUB_RECIPES;
-  const multiStageRecipes = Array.isArray(parsed.multiStageRecipes) && parsed.multiStageRecipes.length > 0 ? parsed.multiStageRecipes : DEFAULT_MULTI_STAGE_RECIPES;
-  const internalTransfers = Array.isArray(parsed.internalTransfers) && parsed.internalTransfers.length > 0 ? parsed.internalTransfers : DEFAULT_INTERNAL_TRANSFERS;
-
   return {
-    items: rawItems,
-    purchases: Array.isArray(parsed.purchases) ? parsed.purchases : DEFAULT_PURCHASES,
-    vendors: Array.isArray(parsed.vendors) ? parsed.vendors : DEFAULT_VENDORS,
-    reconciliations: Array.isArray(parsed.reconciliations) ? parsed.reconciliations : DEFAULT_RECONCILIATION,
-    logs: Array.isArray(parsed.logs) ? parsed.logs : DEFAULT_LOGS,
-    recipes,
-    purchaseOrders,
-    subRecipes,
-    multiStageRecipes,
-    internalTransfers
+    items: Array.isArray(parsed.items) ? parsed.items : [],
+    purchases: Array.isArray(parsed.purchases) ? parsed.purchases : [],
+    vendors: Array.isArray(parsed.vendors) ? parsed.vendors : [],
+    reconciliations: Array.isArray(parsed.reconciliations) ? parsed.reconciliations : [],
+    logs: Array.isArray(parsed.logs) ? parsed.logs : [],
+    recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
+    purchaseOrders: Array.isArray(parsed.purchaseOrders) ? parsed.purchaseOrders : [],
+    subRecipes: Array.isArray(parsed.subRecipes) ? parsed.subRecipes : [],
+    multiStageRecipes: Array.isArray(parsed.multiStageRecipes) ? parsed.multiStageRecipes : [],
+    internalTransfers: Array.isArray(parsed.internalTransfers) ? parsed.internalTransfers : [],
   };
 }
 

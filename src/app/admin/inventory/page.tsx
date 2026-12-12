@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { clearMockDataOnce } from "@/lib/mockDataCleanup";
 import { 
   Boxes, Plus, AlertTriangle, ArrowDownRight, ArrowUpRight, 
   Search, Download, Trash2, Edit3, MessageCircle, RefreshCw, 
@@ -14,11 +15,7 @@ import {
   PurchaseOrder,
   SubRecipePrep,
   MultiStageRecipe,
-  InternalTransfer,
-  DEFAULT_PURCHASE_ORDERS,
-  DEFAULT_SUB_RECIPES,
-  DEFAULT_MULTI_STAGE_RECIPES,
-  DEFAULT_INTERNAL_TRANSFERS
+  InternalTransfer
 } from "@/lib/inventoryTypes";
 
 export interface InventoryItem {
@@ -477,7 +474,7 @@ const INITIAL_LOGS: StockLog[] = [
   }
 ];
 
-const SAMPLE_RECIPES: RecipeBOM[] = [
+const LEGACY_SAMPLE_RECIPES: RecipeBOM[] = [
   {
     menuItem: "Paneer Butter Masala",
     category: "Main Course",
@@ -515,6 +512,8 @@ const SAMPLE_RECIPES: RecipeBOM[] = [
     ]
   }
 ];
+
+const SAMPLE_RECIPES: RecipeBOM[] = [];
 
 export default function InventoryDashboard() {
   const [items, setItems] = useState<InventoryItem[]>([]);
@@ -670,38 +669,38 @@ export default function InventoryDashboard() {
     const savedMulti = localStorage.getItem("hwb_inventory_multistage_recipes");
     const savedTrans = localStorage.getItem("hwb_inventory_internal_transfers");
 
-    if (savedItems) try { setItems(JSON.parse(savedItems)); } catch { setItems(INITIAL_INVENTORY); }
-    else setItems(INITIAL_INVENTORY);
+    if (savedItems) try { setItems(JSON.parse(savedItems)); } catch { setItems([]); }
+    else setItems([]);
 
-    if (savedPurchases) try { setPurchases(JSON.parse(savedPurchases)); } catch { setPurchases(INITIAL_PURCHASES); }
-    else setPurchases(INITIAL_PURCHASES);
+    if (savedPurchases) try { setPurchases(JSON.parse(savedPurchases)); } catch { setPurchases([]); }
+    else setPurchases([]);
 
-    if (savedVendors) try { setVendors(JSON.parse(savedVendors)); } catch { setVendors(INITIAL_VENDORS); }
-    else setVendors(INITIAL_VENDORS);
+    if (savedVendors) try { setVendors(JSON.parse(savedVendors)); } catch { setVendors([]); }
+    else setVendors([]);
 
-    if (savedRec) try { setReconciliations(JSON.parse(savedRec)); } catch { setReconciliations(INITIAL_RECONCILIATION); }
-    else setReconciliations(INITIAL_RECONCILIATION);
+    if (savedRec) try { setReconciliations(JSON.parse(savedRec)); } catch { setReconciliations([]); }
+    else setReconciliations([]);
 
-    if (savedLogs) try { setLogs(JSON.parse(savedLogs)); } catch { setLogs(INITIAL_LOGS); }
-    else setLogs(INITIAL_LOGS);
+    if (savedLogs) try { setLogs(JSON.parse(savedLogs)); } catch { setLogs([]); }
+    else setLogs([]);
 
-    if (savedPOs) try { setPurchaseOrders(JSON.parse(savedPOs)); } catch { setPurchaseOrders(DEFAULT_PURCHASE_ORDERS); }
-    else setPurchaseOrders(DEFAULT_PURCHASE_ORDERS);
+    if (savedPOs) try { setPurchaseOrders(JSON.parse(savedPOs)); } catch { setPurchaseOrders([]); }
+    else setPurchaseOrders([]);
 
-    if (savedSub) try { setSubRecipes(JSON.parse(savedSub)); } catch { setSubRecipes(DEFAULT_SUB_RECIPES); }
-    else setSubRecipes(DEFAULT_SUB_RECIPES);
+    if (savedSub) try { setSubRecipes(JSON.parse(savedSub)); } catch { setSubRecipes([]); }
+    else setSubRecipes([]);
 
-    if (savedMulti) try { setMultiStageRecipes(JSON.parse(savedMulti)); } catch { setMultiStageRecipes(DEFAULT_MULTI_STAGE_RECIPES); }
-    else setMultiStageRecipes(DEFAULT_MULTI_STAGE_RECIPES);
+    if (savedMulti) try { setMultiStageRecipes(JSON.parse(savedMulti)); } catch { setMultiStageRecipes([]); }
+    else setMultiStageRecipes([]);
 
-    if (savedTrans) try { setInternalTransfers(JSON.parse(savedTrans)); } catch { setInternalTransfers(DEFAULT_INTERNAL_TRANSFERS); }
-    else setInternalTransfers(DEFAULT_INTERNAL_TRANSFERS);
+    if (savedTrans) try { setInternalTransfers(JSON.parse(savedTrans)); } catch { setInternalTransfers([]); }
+    else setInternalTransfers([]);
 
     setLastServerSync("Cached Mode");
   };
 
   useEffect(() => {
-    fetchServerInventory();
+    clearMockDataOnce().then(() => fetchServerInventory());
   }, []);
 
   const postServerAction = async (action: string, payload: any) => {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { clearMockDataOnce } from "@/lib/mockDataCleanup";
 import { 
   Users, UserCheck, Calendar, Clock, DollarSign, Plus, 
   Search, Download, MessageSquare, AlertCircle, CheckCircle2, 
@@ -428,7 +429,9 @@ export default function AttendoPage() {
 
   useEffect(() => {
     let cancelled = false;
-    hydrateFromServer().then(() => { if (!cancelled) loadAll(); });
+    clearMockDataOnce().then(() => {
+      if (!cancelled) hydrateFromServer().then(() => { if (!cancelled) loadAll(); });
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -441,31 +444,31 @@ export default function AttendoPage() {
     const savedLogs = localStorage.getItem("hwb_attendo_logs");
     const savedLocked = localStorage.getItem("hwb_attendo_locked");
 
-    if (savedStaff) try { setStaff(JSON.parse(savedStaff)); } catch (e) { setStaff(INITIAL_STAFF); }
-    else setStaff(INITIAL_STAFF);
+    if (savedStaff) try { setStaff(JSON.parse(savedStaff)); } catch { setStaff([]); }
+    else setStaff([]);
 
-    if (savedAdvances) try { setAdvances(JSON.parse(savedAdvances)); } catch (e) { setAdvances(INITIAL_ADVANCES); }
-    else setAdvances(INITIAL_ADVANCES);
+    if (savedAdvances) try { setAdvances(JSON.parse(savedAdvances)); } catch { setAdvances([]); }
+    else setAdvances([]);
 
-    if (savedLeaves) try { setLeaves(JSON.parse(savedLeaves)); } catch (e) { setLeaves(INITIAL_LEAVES); }
-    else setLeaves(INITIAL_LEAVES);
+    if (savedLeaves) try { setLeaves(JSON.parse(savedLeaves)); } catch { setLeaves([]); }
+    else setLeaves([]);
 
-    if (savedLogs) try { setLogs(JSON.parse(savedLogs)); } catch (e) { setLogs(INITIAL_LOGS); }
-    else setLogs(INITIAL_LOGS);
+    if (savedLogs) try { setLogs(JSON.parse(savedLogs)); } catch { setLogs([]); }
+    else setLogs([]);
 
     if (savedLocked === "true") setIsPayrollLocked(true);
 
     if (savedAttendance) {
-      try { setAttendance(JSON.parse(savedAttendance)); } catch (e) { initDefaultAttendance(INITIAL_STAFF); }
+      try { setAttendance(JSON.parse(savedAttendance)); } catch { setAttendance({}); }
     } else {
-      initDefaultAttendance(INITIAL_STAFF);
+      setAttendance({});
     }
 
     const savedMonthly = localStorage.getItem("hwb_attendo_monthly_attendance_v3");
     if (savedMonthly) {
-      try { setMonthlyAttendance(JSON.parse(savedMonthly)); } catch (e) { initDefaultMonthly(INITIAL_STAFF); }
+      try { setMonthlyAttendance(JSON.parse(savedMonthly)); } catch { setMonthlyAttendance({}); }
     } else {
-      initDefaultMonthly(INITIAL_STAFF);
+      setMonthlyAttendance({});
     }
 
     // Fetch dynamic captains roster from API
