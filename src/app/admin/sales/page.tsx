@@ -23,6 +23,18 @@ export default function SalesReport() {
   const [zReports, setZReports] = useState<any[]>([]);
   const [zReportsLoading, setZReportsLoading] = useState(false);
   const [selectedZReportModal, setSelectedZReportModal] = useState<any>(null);
+  const [collectionOpen, setCollectionOpen] = useState(false);
+  const [collectionLoading, setCollectionLoading] = useState(false);
+  const [collectionSaving, setCollectionSaving] = useState(false);
+  const [collectionData, setCollectionData] = useState<any>(null);
+  const [previousDayBalance, setPreviousDayBalance] = useState(0);
+  const [cashExpense, setCashExpense] = useState(0);
+  const [cashWithdrawal, setCashWithdrawal] = useState(0);
+  const [cashTopUp, setCashTopUp] = useState(0);
+  const [cashSalesReturn, setCashSalesReturn] = useState(0);
+  const [physicalCash, setPhysicalCash] = useState(0);
+  const [finalCardTotal, setFinalCardTotal] = useState(0);
+  const [collectionNotes, setCollectionNotes] = useState("");
 
   // Date filters
   const [startDate, setStartDate] = useState("");
@@ -68,6 +80,79 @@ export default function SalesReport() {
       toast.error("Failed to load Z-Reports");
     } finally {
       setZReportsLoading(false);
+    }
+  };
+
+  const openDailyCollection = async () => {
+    setCollectionOpen(true);
+    setCollectionLoading(true);
+    try {
+      const res = await fetch('/api/admin/day-close', { cache: 'no-store' });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'Could not load daily collection');
+
+      setCollectionData(data);
+      const report = data.closedReport;
+      setPreviousDayBalance(Number(report?.previous_day_balance ?? report?.opening_float ?? 0));
+      setCashExpense(Number(report?.cash_expense ?? report?.cash_drops ?? 0));
+      setCashWithdrawal(Number(report?.cash_withdrawal ?? 0));
+      setCashTopUp(Number(report?.cash_top_up ?? 0));
+      setCashSalesReturn(Number(report?.cash_sales_return ?? 0));
+      setPhysicalCash(Number(report?.physical_cash ?? 0));
+      setFinalCardTotal(Number(report?.final_card_total ?? data.liveStats?.systemUpi ?? 0));
+      setCollectionNotes(String(report?.notes || ""));
+    } catch (error: any) {
+      toast.error(error.message || 'Could not load daily collection');
+    } finally {
+      setCollectionLoading(false);
+    }
+  };
+
+  const saveDailyCollection = async () => {
+    if (!collectionData?.liveStats) return;
+    const stats = collectionData.liveStats;
+    setCollectionSaving(true);
+    try {
+      const res = await fetch('/api/admin/day-close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: collectionData.date,
+          closed_by: 'Admin Sales',
+          opening_float: previousDayBalance,
+          previous_day_balance: previousDayBalance,
+          cash_expense: cashExpense,
+          cash_withdrawal: cashWithdrawal,
+          cash_top_up: cashTopUp,
+          cash_sales_return: cashSalesReturn,
+          system_cash: stats.systemCash,
+          system_upi: stats.systemUpi,
+          system_other: stats.systemOther,
+          gross_sales: stats.grossSales,
+          net_sales: stats.netSales,
+          total_tax: stats.totalTax,
+          service_charge: stats.serviceCharge,
+          total_bills: stats.totalBills,
+          cash_drops: cashExpense,
+          final_card_total: finalCardTotal,
+          physical_cash: physicalCash,
+          order_summary: stats.orderSummary,
+          payment_details: stats.paymentDetails,
+          denominations: {
+            '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0,
+          },
+          notes: collectionNotes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'Could not save daily collection');
+      toast.success('Daily collection saved');
+      setCollectionData((prev: any) => ({ ...prev, closedReport: data.report }));
+      fetchZReports();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not save daily collection');
+    } finally {
+      setCollectionSaving(false);
     }
   };
 
@@ -309,6 +394,13 @@ export default function SalesReport() {
           >
             <Moon size={17} />
             Cash Drawer Z-Reports (Day Close)
+          </button>
+          <button
+            onClick={openDailyCollection}
+            className="ml-auto flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition"
+          >
+            <Moon size={17} />
+            Start Daily Collection
           </button>
         </div>
 
@@ -803,6 +895,168 @@ export default function SalesReport() {
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+                )}
+
+                {collectionOpen && (
+                  <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+                    <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+                      <div className="p-5 bg-gray-900 text-white flex items-center justify-between">
+                        <div>
+                          <h2 className="text-xl font-black">Daily Collection / Day End</h2>
+                          <p className="text-xs text-gray-300 mt-1">
+                            Hotel White Bliss • {collectionData?.date || new Date().toLocaleDateString('en-IN')}
+                          </p>
+                        </div>
+                        <button onClick={() => setCollectionOpen(false)} className="p-2 hover:bg-white/10 rounded-xl">
+                          <X size={20} />
+                        </button>
+                      </div>
+
+                      {collectionLoading ? (
+                        <div className="p-12 text-center text-gray-500">Loading daily collection...</div>
+                      ) : (
+                        <div className="p-5 overflow-y-auto space-y-5">
+                          {(() => {
+                            const stats = collectionData?.liveStats || {
+                              systemCash: 0, systemUpi: 0, systemOther: 0, grossSales: 0,
+                              totalBills: 0, orderSummary: null, paymentDetails: null,
+                            };
+                            const expected = previousDayBalance + Number(stats.systemCash || 0) + cashTopUp -
+                              cashExpense - cashWithdrawal - cashSalesReturn;
+                            const variance = physicalCash - expected;
+
+                            return (
+                              <>
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                  {[
+                                    ['Gross Sales', stats.grossSales, 'bg-gray-50 border-gray-200'],
+                                    ['Cash Sales', stats.systemCash, 'bg-emerald-50 border-emerald-200'],
+                                    ['UPI / Card', stats.systemUpi, 'bg-purple-50 border-purple-200'],
+                                    ['Bills', stats.totalBills, 'bg-blue-50 border-blue-200'],
+                                  ].map(([label, value, classes]: any) => (
+                                    <div key={label} className={`p-4 rounded-2xl border ${classes}`}>
+                                      <div className="text-[10px] uppercase font-bold text-gray-500">{label}</div>
+                                      <div className="text-xl font-black font-mono text-gray-900">
+                                        {label === 'Bills' ? value : `₹${value}`}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+
+                                <div className="bg-[#FAF8F5] border border-[#E8E1D5] p-4 rounded-2xl space-y-4">
+                                  <div>
+                                    <h3 className="font-black text-gray-900">Cash Balance Calculation</h3>
+                                    <p className="text-xs text-gray-500">Enter every cash movement for this business day.</p>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                                    {[
+                                      ['Previous Day Balance', previousDayBalance, setPreviousDayBalance],
+                                      ['Total Cash Expense', cashExpense, setCashExpense],
+                                      ['Total Cash Withdrawal', cashWithdrawal, setCashWithdrawal],
+                                      ['Total Cash Top-Up', cashTopUp, setCashTopUp],
+                                      ['Total Cash Sales Return', cashSalesReturn, setCashSalesReturn],
+                                      ['Final Card / UPI Total', finalCardTotal, setFinalCardTotal],
+                                    ].map(([label, value, setter]: any) => (
+                                      <label key={label} className="text-xs font-bold text-gray-700">
+                                        {label}
+                                        <div className="relative mt-1">
+                                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">₹</span>
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            value={value}
+                                            onChange={e => setter(Number(e.target.value) || 0)}
+                                            className="w-full pl-7 pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold"
+                                          />
+                                        </div>
+                                      </label>
+                                    ))}
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="p-4 bg-white border border-amber-300 rounded-xl">
+                                      <div className="text-xs font-bold text-amber-900 uppercase">Final Cash Balance</div>
+                                      <div className="text-2xl font-black font-mono text-amber-950">₹{expected}</div>
+                                    </div>
+                                    <label className="p-4 bg-white border border-gray-300 rounded-xl text-xs font-bold text-gray-700">
+                                      Physical Cash Counted
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        value={physicalCash}
+                                        onChange={e => setPhysicalCash(Number(e.target.value) || 0)}
+                                        className="mt-2 w-full px-3 py-2 border border-gray-300 rounded-xl text-xl font-black font-mono"
+                                      />
+                                    </label>
+                                  </div>
+
+                                  <div className={`p-3 rounded-xl font-bold text-sm ${
+                                    variance === 0 ? 'bg-emerald-100 text-emerald-900'
+                                      : variance > 0 ? 'bg-blue-100 text-blue-900'
+                                        : 'bg-rose-100 text-rose-900'
+                                  }`}>
+                                    {variance === 0 ? 'Drawer Balanced' : variance > 0 ? `Cash Overage +₹${variance}` : `Cash Shortage -₹${Math.abs(variance)}`}
+                                  </div>
+                                </div>
+
+                                {stats.orderSummary && (
+                                  <div className="bg-white border border-gray-200 p-4 rounded-2xl">
+                                    <h3 className="font-black text-gray-900 mb-3">Day End Summary</h3>
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                                      {[
+                                        ['Success Orders', stats.orderSummary.success],
+                                        ['Cancelled Orders', stats.orderSummary.cancelled],
+                                        ['Complimentary Orders', stats.orderSummary.complimentary],
+                                        ['Sales Return Orders', stats.orderSummary.sales_return],
+                                        ['Online Orders', stats.orderSummary.online],
+                                        ['Advance Invoice', stats.orderSummary.advance_invoice],
+                                        ['Advance Memo', stats.orderSummary.advance_memo],
+                                      ].map(([label, value]: any) => (
+                                        <div key={label} className="p-3 bg-gray-50 border border-gray-200 rounded-xl">
+                                          <div className="text-[10px] uppercase font-bold text-gray-500">{label}</div>
+                                          <div className="text-lg font-black font-mono">₹{value.amount}</div>
+                                          <div className="text-[10px] text-gray-500">{value.count} orders</div>
+                                        </div>
+                                      ))}
+                                      <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl">
+                                        <div className="text-[10px] uppercase font-bold text-purple-700">Payment Details</div>
+                                        <div className="text-xs font-bold">Cash ₹{stats.paymentDetails?.cash || 0}</div>
+                                        <div className="text-xs font-bold">UPI ₹{stats.paymentDetails?.upi || 0}</div>
+                                        <div className="text-xs font-bold">Other ₹{stats.paymentDetails?.other || 0}</div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+
+                                <label className="block text-xs font-bold text-gray-700">
+                                  Shift Notes
+                                  <input
+                                    value={collectionNotes}
+                                    onChange={e => setCollectionNotes(e.target.value)}
+                                    placeholder="Optional remarks..."
+                                    className="mt-1 w-full px-3 py-2.5 border border-gray-300 rounded-xl"
+                                  />
+                                </label>
+                              </>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      <div className="p-4 border-t border-gray-100 flex justify-end gap-2">
+                        <button onClick={() => setCollectionOpen(false)} className="px-4 py-2 rounded-xl border border-gray-300 text-gray-700 font-bold">
+                          Cancel
+                        </button>
+                        <button
+                          onClick={saveDailyCollection}
+                          disabled={collectionSaving || collectionLoading}
+                          className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold disabled:opacity-50"
+                        >
+                          {collectionSaving ? 'Saving...' : 'Submit Daily Collection'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
