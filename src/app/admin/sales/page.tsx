@@ -35,6 +35,14 @@ export default function SalesReport() {
   const [physicalCash, setPhysicalCash] = useState(0);
   const [finalCardTotal, setFinalCardTotal] = useState(0);
   const [collectionNotes, setCollectionNotes] = useState("");
+  const [manualGrossSales, setManualGrossSales] = useState(0);
+  const [manualNetSales, setManualNetSales] = useState(0);
+  const [manualTax, setManualTax] = useState(0);
+  const [manualServiceCharge, setManualServiceCharge] = useState(0);
+  const [manualTotalBills, setManualTotalBills] = useState(0);
+  const [manualCashSales, setManualCashSales] = useState(0);
+  const [manualUpiCard, setManualUpiCard] = useState(0);
+  const [manualOtherTender, setManualOtherTender] = useState(0);
 
   // Date filters
   const [startDate, setStartDate] = useState("");
@@ -101,6 +109,14 @@ export default function SalesReport() {
       setPhysicalCash(Number(report?.physical_cash ?? 0));
       setFinalCardTotal(Number(report?.final_card_total ?? data.liveStats?.systemUpi ?? 0));
       setCollectionNotes(String(report?.notes || ""));
+      setManualGrossSales(Number(report?.gross_sales ?? data.liveStats?.grossSales ?? 0));
+      setManualNetSales(Number(report?.net_sales ?? data.liveStats?.netSales ?? 0));
+      setManualTax(Number(report?.total_tax ?? data.liveStats?.totalTax ?? 0));
+      setManualServiceCharge(Number(report?.service_charge ?? data.liveStats?.serviceCharge ?? 0));
+      setManualTotalBills(Number(report?.total_bills ?? data.liveStats?.totalBills ?? 0));
+      setManualCashSales(Number(report?.system_cash ?? data.liveStats?.systemCash ?? 0));
+      setManualUpiCard(Number(report?.system_upi ?? data.liveStats?.systemUpi ?? 0));
+      setManualOtherTender(Number(report?.system_other ?? data.liveStats?.systemOther ?? 0));
     } catch (error: any) {
       toast.error(error.message || 'Could not load daily collection');
     } finally {
@@ -140,19 +156,34 @@ export default function SalesReport() {
           cash_withdrawal: cashWithdrawal,
           cash_top_up: cashTopUp,
           cash_sales_return: cashSalesReturn,
-          system_cash: stats.systemCash,
-          system_upi: stats.systemUpi,
-          system_other: stats.systemOther,
-          gross_sales: stats.grossSales,
-          net_sales: stats.netSales,
-          total_tax: stats.totalTax,
-          service_charge: stats.serviceCharge,
-          total_bills: stats.totalBills,
+          system_cash: manualCashSales,
+          system_upi: manualUpiCard,
+          system_other: manualOtherTender,
+          gross_sales: manualGrossSales,
+          net_sales: manualNetSales,
+          total_tax: manualTax,
+          service_charge: manualServiceCharge,
+          total_bills: manualTotalBills,
           cash_drops: cashExpense,
           final_card_total: finalCardTotal,
           physical_cash: physicalCash,
-          order_summary: stats.orderSummary,
-          payment_details: stats.paymentDetails,
+          order_summary: stats.orderSummary
+            ? { ...stats.orderSummary, success: { count: manualTotalBills, amount: manualGrossSales } }
+            : {
+                success: { count: manualTotalBills, amount: manualGrossSales },
+                cancelled: { count: 0, amount: 0 },
+                complimentary: { count: 0, amount: 0 },
+                sales_return: { count: 0, amount: 0 },
+                online: { count: 0, amount: 0 },
+                advance_invoice: { count: 0, amount: 0 },
+                advance_memo: { count: 0, amount: 0 },
+              },
+          payment_details: {
+            cash: manualCashSales,
+            upi: manualUpiCard,
+            card: finalCardTotal,
+            other: manualOtherTender,
+          },
           denominations: {
             '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0,
           },
@@ -943,26 +974,46 @@ export default function SalesReport() {
                               systemCash: 0, systemUpi: 0, systemOther: 0, grossSales: 0,
                               totalBills: 0, orderSummary: null, paymentDetails: null,
                             };
-                            const expected = previousDayBalance + Number(stats.systemCash || 0) + cashTopUp -
+                            const expected = previousDayBalance + manualCashSales + cashTopUp -
                               cashExpense - cashWithdrawal - cashSalesReturn;
                             const variance = physicalCash - expected;
 
                             return (
                               <>
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                                  {[
-                                    ['Gross Sales', stats.grossSales, 'bg-gray-50 border-gray-200'],
-                                    ['Cash Sales', stats.systemCash, 'bg-emerald-50 border-emerald-200'],
-                                    ['UPI / Card', stats.systemUpi, 'bg-purple-50 border-purple-200'],
-                                    ['Bills', stats.totalBills, 'bg-blue-50 border-blue-200'],
-                                  ].map(([label, value, classes]: any) => (
-                                    <div key={label} className={`p-4 rounded-2xl border ${classes}`}>
-                                      <div className="text-[10px] uppercase font-bold text-gray-500">{label}</div>
-                                      <div className="text-xl font-black font-mono text-gray-900">
-                                        {label === 'Bills' ? value : `₹${value}`}
-                                      </div>
-                                    </div>
-                                  ))}
+                                <div className="bg-white border border-gray-200 p-4 rounded-2xl space-y-3">
+                                  <div>
+                                    <h3 className="font-black text-gray-900">Manual Sales & Tender Amounts</h3>
+                                    <p className="text-xs text-gray-500">
+                                      System totals are pre-filled. Edit any amount manually before submitting.
+                                    </p>
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                                    {[
+                                      ['Gross Sales', manualGrossSales, setManualGrossSales, true],
+                                      ['Net Sales', manualNetSales, setManualNetSales, true],
+                                      ['GST / Tax', manualTax, setManualTax, true],
+                                      ['Service Charge', manualServiceCharge, setManualServiceCharge, true],
+                                      ['Total Bills', manualTotalBills, setManualTotalBills, false],
+                                      ['Cash Sales', manualCashSales, setManualCashSales, true],
+                                      ['UPI / Card', manualUpiCard, setManualUpiCard, true],
+                                      ['Other Tender', manualOtherTender, setManualOtherTender, true],
+                                    ].map(([label, value, setter, currency]: any) => (
+                                      <label key={label} className="text-xs font-bold text-gray-700">
+                                        {label}
+                                        <div className="relative mt-1">
+                                          {currency && <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">₹</span>}
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            step={currency ? "0.01" : "1"}
+                                            value={value}
+                                            onChange={e => setter(Number(e.target.value) || 0)}
+                                            className={`w-full ${currency ? 'pl-7' : 'pl-3'} pr-3 py-2.5 border border-gray-300 rounded-xl font-mono font-bold`}
+                                          />
+                                        </div>
+                                      </label>
+                                    ))}
+                                  </div>
                                 </div>
 
                                 <div className="bg-[#FAF8F5] border border-[#E8E1D5] p-4 rounded-2xl space-y-4">
