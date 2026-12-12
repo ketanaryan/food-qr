@@ -22,6 +22,7 @@ import { Lock } from "lucide-react";
 
 // Captains List
 import { DEFAULT_MENU_ITEMS } from "@/lib/defaultMenu";
+import { generateShortCode } from "@/lib/menuSource";
 import { TableSection, DEFAULT_TABLE_SECTIONS, extractAllTableNumbers, getSectionNameForTable } from "@/lib/tableConfig";
 
 const DEFAULT_CAPTAINS = [
@@ -183,7 +184,9 @@ export default function CaptainPortal() {
             name: d.name,
             category: d.section || d.category || "Main Course",
             price: d.price,
-            isVeg: d.isVeg !== false
+            isVeg: d.isVeg !== false,
+            short_code: d.short_code || generateShortCode(d.name),
+            short_code_2: d.short_code_2,
           }));
           setMenuItems(formatted);
           return;
@@ -198,7 +201,8 @@ export default function CaptainPortal() {
         name: d.name,
         category: d.category || "Main Course",
         price: d.price,
-        isVeg: d.isVeg !== false
+        isVeg: d.isVeg !== false,
+        short_code: d.short_code || generateShortCode(d.name),
       }));
       setMenuItems(formatted);
     }
@@ -520,15 +524,25 @@ export default function CaptainPortal() {
   };
 
   // Filtered Menu Items (Category, Search Query & Veg/Non-Veg Toggle)
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const exactShortCodeMatch = normalizedSearch
+    ? menuItems.find(item =>
+        String(item.short_code || "").toLowerCase() === normalizedSearch ||
+        String(item.short_code_2 || "").toLowerCase() === normalizedSearch
+      )
+    : undefined;
   const filteredMenuItems = menuItems.filter(item => {
     const matchesCategory = activeCategory === "ALL" || item.category === activeCategory;
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch = !normalizedSearch ||
+      item.name.toLowerCase().includes(normalizedSearch) ||
+      String(item.short_code || "").toLowerCase().includes(normalizedSearch) ||
+      String(item.short_code_2 || "").toLowerCase().includes(normalizedSearch);
     const matchesVeg = vegFilter === "ALL" 
       ? true 
       : vegFilter === "VEG" 
       ? item.isVeg === true 
       : item.isVeg === false;
-    return matchesCategory && matchesSearch && matchesVeg;
+    return (matchesCategory || exactShortCodeMatch?.id === item.id) && matchesSearch && matchesVeg;
   });
 
   const selectedGroup = selectedTable ? tableGroups[selectedTable] : null;
@@ -902,7 +916,7 @@ export default function CaptainPortal() {
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" size={17} />
                 <input
                   type="text"
-                  placeholder="Quick search dishes (e.g. naan, butter chicken)..."
+                  placeholder="Search dishes or short code (e.g. vh, mb)..."
                   value={searchQuery}
                   onChange={e => setSearchQuery(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 text-sm bg-white border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-gray-900/10 shadow-xs"
