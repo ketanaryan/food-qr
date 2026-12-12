@@ -50,6 +50,10 @@ export default function CashierDashboard() {
   const [dayCloseData, setDayCloseData] = useState<any>(null);
   const [openingFloat, setOpeningFloat] = useState<number>(2000);
   const [cashDrops, setCashDrops] = useState<number>(0);
+  const [cashWithdrawal, setCashWithdrawal] = useState<number>(0);
+  const [cashTopUp, setCashTopUp] = useState<number>(0);
+  const [cashSalesReturn, setCashSalesReturn] = useState<number>(0);
+  const [finalCardTotal, setFinalCardTotal] = useState<number>(0);
   const [denominations, setDenominations] = useState<{ [key: string]: number }>({
     '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0
   });
@@ -613,8 +617,12 @@ export default function CashierDashboard() {
       if (data.success) {
         setDayCloseData(data);
         if (data.closedReport) {
-          setOpeningFloat(data.closedReport.opening_float);
-          setCashDrops(data.closedReport.cash_drops || 0);
+          setOpeningFloat(data.closedReport.previous_day_balance ?? data.closedReport.opening_float);
+          setCashDrops(data.closedReport.cash_expense ?? (data.closedReport.cash_drops || 0));
+          setCashWithdrawal(data.closedReport.cash_withdrawal || 0);
+          setCashTopUp(data.closedReport.cash_top_up || 0);
+          setCashSalesReturn(data.closedReport.cash_sales_return || 0);
+          setFinalCardTotal(data.closedReport.final_card_total ?? data.closedReport.system_upi ?? 0);
           setDirectPhysicalCash(data.closedReport.physical_cash);
           setDenominations(data.closedReport.denominations || {});
           setDayCloseNotes(data.closedReport.notes || '');
@@ -623,6 +631,10 @@ export default function CashierDashboard() {
           setDirectPhysicalCash(null);
           setDenominations({ '500': 0, '200': 0, '100': 0, '50': 0, '20': 0, '10': 0, 'coins': 0 });
           setCashDrops(0);
+          setCashWithdrawal(0);
+          setCashTopUp(0);
+          setCashSalesReturn(0);
+          setFinalCardTotal(data.liveStats?.systemUpi || 0);
           setDayCloseNotes('');
         }
       } else {
@@ -638,7 +650,13 @@ export default function CashierDashboard() {
   const handleFinalizeDayClose = async () => {
     if (!dayCloseData?.liveStats) return;
     const stats = dayCloseData.liveStats;
-    const expected = Number(openingFloat || 0) + Number(stats.systemCash || 0) - Number(cashDrops || 0);
+    const expected =
+      Number(openingFloat || 0) +
+      Number(stats.systemCash || 0) +
+      Number(cashTopUp || 0) -
+      Number(cashDrops || 0) -
+      Number(cashWithdrawal || 0) -
+      Number(cashSalesReturn || 0);
     const variance = physicalCashCounted - expected;
 
     setDayCloseSaving(true);
@@ -649,6 +667,11 @@ export default function CashierDashboard() {
         body: JSON.stringify({
           date: dayCloseData.date,
           opening_float: openingFloat,
+          previous_day_balance: openingFloat,
+          cash_expense: cashDrops,
+          cash_withdrawal: cashWithdrawal,
+          cash_top_up: cashTopUp,
+          cash_sales_return: cashSalesReturn,
           system_cash: stats.systemCash,
           system_upi: stats.systemUpi,
           system_other: stats.systemOther,
@@ -658,6 +681,9 @@ export default function CashierDashboard() {
           service_charge: stats.serviceCharge,
           total_bills: stats.totalBills,
           cash_drops: cashDrops,
+          final_card_total: finalCardTotal,
+          order_summary: stats.orderSummary,
+          payment_details: stats.paymentDetails,
           physical_cash: physicalCashCounted,
           denominations,
           notes: dayCloseNotes
@@ -762,13 +788,17 @@ export default function CashierDashboard() {
         <div class="bold text-center" style="font-size: 11px; margin-bottom: 3px;">--- PAYMENT TENDER BREAKDOWN ---</div>
         <div class="flex-between"><span>📱 UPI Collections:</span><span class="bold">₹${report.system_upi}</span></div>
         <div class="flex-between"><span>💵 Cash Collections:</span><span class="bold">₹${report.system_cash}</span></div>
+        <div class="flex-between"><span>Final Card / UPI Total:</span><span class="bold">₹${report.final_card_total ?? report.system_upi}</span></div>
         ${report.system_other > 0 ? `<div class="flex-between"><span>Card / Aggregators:</span><span>₹${report.system_other}</span></div>` : ''}
 
         <div class="double-divider"></div>
         <div class="bold text-center" style="font-size: 11px; margin-bottom: 3px;">--- CASH DRAWER RECONCILIATION ---</div>
-        <div class="flex-between"><span>Opening Float:</span><span>₹${report.opening_float}</span></div>
+        <div class="flex-between"><span>Previous Day Balance:</span><span>₹${report.previous_day_balance ?? report.opening_float}</span></div>
         <div class="flex-between"><span>(+) Cash Sales:</span><span>₹${report.system_cash}</span></div>
-        <div class="flex-between"><span>(-) Cash Drops / Petty:</span><span>₹${report.cash_drops || 0}</span></div>
+        <div class="flex-between"><span>(+) Cash Top-Up:</span><span>₹${report.cash_top_up || 0}</span></div>
+        <div class="flex-between"><span>(-) Cash Expense:</span><span>₹${report.cash_expense ?? (report.cash_drops || 0)}</span></div>
+        <div class="flex-between"><span>(-) Cash Withdrawal:</span><span>₹${report.cash_withdrawal || 0}</span></div>
+        <div class="flex-between"><span>(-) Cash Sales Return:</span><span>₹${report.cash_sales_return || 0}</span></div>
         <div class="divider"></div>
         <div class="flex-between bold"><span>EXPECTED IN DRAWER:</span><span>₹${report.expected_cash}</span></div>
         <div class="flex-between bold" style="font-size: 12px; margin-top: 2px;">
@@ -1516,7 +1546,13 @@ export default function CashierDashboard() {
                 {/* Sales & Tender Summary Cards */}
                 {(() => {
                   const stats = dayCloseData?.liveStats || { grossSales: 0, systemCash: 0, systemUpi: 0, totalBills: 0 };
-                  const expectedCash = Number(openingFloat || 0) + Number(stats.systemCash || 0) - Number(cashDrops || 0);
+                  const expectedCash =
+                    Number(openingFloat || 0) +
+                    Number(stats.systemCash || 0) +
+                    Number(cashTopUp || 0) -
+                    Number(cashDrops || 0) -
+                    Number(cashWithdrawal || 0) -
+                    Number(cashSalesReturn || 0);
                   const variance = physicalCashCounted - expectedCash;
 
                   return (
@@ -1547,14 +1583,14 @@ export default function CashierDashboard() {
                             <Calculator size={15} className="text-amber-600" />
                             <span>Cash Drawer Reconciliation Formula</span>
                           </span>
-                          <span className="text-[11px] text-gray-500">Float + Cash Sales - Drops</span>
+                          <span className="text-[11px] text-gray-500">Previous + Cash + Top-Up - Expense - Withdrawal - Sales Return</span>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           {/* 1. Opening Float */}
                           <div>
                             <label className="block text-[11px] font-bold text-gray-600 mb-1">
-                              Opening Float (Shift Start):
+                              Previous Day Balance:
                             </label>
                             <div className="relative">
                               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-xs">₹</span>
@@ -1581,7 +1617,7 @@ export default function CashierDashboard() {
                           {/* 3. Cash Drops */}
                           <div>
                             <label className="block text-[11px] font-bold text-gray-600 mb-1">
-                              (-) Cash Drops / Petty Out:
+                              (-) Total Cash Expense:
                             </label>
                             <div className="relative">
                               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 font-bold text-xs">₹</span>
@@ -1597,6 +1633,39 @@ export default function CashierDashboard() {
                           </div>
                         </div>
 
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-600 mb-1">(-) Total Cash Withdrawal:</label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={cashWithdrawal}
+                              onChange={(e) => setCashWithdrawal(Number(e.target.value) || 0)}
+                              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-600 mb-1">(+) Total Cash Top-Up:</label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={cashTopUp}
+                              onChange={(e) => setCashTopUp(Number(e.target.value) || 0)}
+                              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-gray-600 mb-1">(-) Total Cash Sales Return:</label>
+                            <input
+                              type="number"
+                              min="0"
+                              value={cashSalesReturn}
+                              onChange={(e) => setCashSalesReturn(Number(e.target.value) || 0)}
+                              className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-sm font-bold font-mono"
+                            />
+                          </div>
+                        </div>
+
                         {/* Expected Cash Callout */}
                         <div className="flex items-center justify-between p-3 bg-white border border-amber-300/80 rounded-xl shadow-xs">
                           <div>
@@ -1605,11 +1674,57 @@ export default function CashierDashboard() {
                             </span>
                             <span className="text-[10px] text-gray-500">Calculated target cash to balance</span>
                           </div>
+
                           <span className="text-xl sm:text-2xl font-black text-amber-950 font-mono">
                             ₹{expectedCash}
                           </span>
                         </div>
                       </div>
+
+                      {/* Final Card Total */}
+                      <div className="bg-purple-50 border border-purple-200 p-4 rounded-2xl">
+                        <label className="block text-[11px] font-bold text-purple-800 mb-1">Final Card / UPI Total:</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={finalCardTotal}
+                          onChange={(e) => setFinalCardTotal(Number(e.target.value) || 0)}
+                          className="w-full px-3 py-2 bg-white border border-purple-300 rounded-xl text-xl font-black font-mono text-purple-950"
+                        />
+                      </div>
+
+                      {/* PetPooja-style Day End Summary */}
+                      {stats.orderSummary && (
+                        <div className="bg-white border border-gray-200 p-4 rounded-2xl space-y-3">
+                          <div>
+                            <h4 className="text-sm font-black text-gray-900">Day End Summary</h4>
+                            <p className="text-[11px] text-gray-500">Order and payment breakdown for this business day.</p>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {[
+                              ['Success Orders', stats.orderSummary.success],
+                              ['Cancelled Orders', stats.orderSummary.cancelled],
+                              ['Complimentary Orders', stats.orderSummary.complimentary],
+                              ['Sales Return Orders', stats.orderSummary.sales_return],
+                              ['Online Orders', stats.orderSummary.online],
+                              ['Advance Invoice', stats.orderSummary.advance_invoice],
+                              ['Advance Memo', stats.orderSummary.advance_memo],
+                            ].map(([label, value]: any) => (
+                              <div key={label} className="p-3 bg-gray-50 border border-gray-200 rounded-xl">
+                                <div className="text-[10px] font-bold text-gray-500 uppercase">{label}</div>
+                                <div className="text-base font-black text-gray-900 font-mono">₹{value.amount}</div>
+                                <div className="text-[10px] text-gray-500">{value.count} orders</div>
+                              </div>
+                            ))}
+                            <div className="p-3 bg-purple-50 border border-purple-200 rounded-xl">
+                              <div className="text-[10px] font-bold text-purple-700 uppercase">Payment Details</div>
+                              <div className="text-xs font-bold text-purple-950">Cash ₹{stats.paymentDetails?.cash || 0}</div>
+                              <div className="text-xs font-bold text-purple-950">UPI ₹{stats.paymentDetails?.upi || 0}</div>
+                              <div className="text-xs font-bold text-purple-950">Other ₹{stats.paymentDetails?.other || 0}</div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Physical Cash Count Section */}
                       <div className="bg-white border border-gray-200 p-4 rounded-2xl space-y-3">
@@ -1796,8 +1911,15 @@ export default function CashierDashboard() {
                               system_cash: stats.systemCash,
                               system_other: stats.systemOther,
                               opening_float: openingFloat,
+                              previous_day_balance: openingFloat,
+                              cash_expense: cashDrops,
+                              cash_withdrawal: cashWithdrawal,
+                              cash_top_up: cashTopUp,
+                              cash_sales_return: cashSalesReturn,
                               cash_drops: cashDrops,
                               expected_cash: expectedCash,
+                              final_cash_balance: expectedCash,
+                              final_card_total: finalCardTotal,
                               physical_cash: physicalCashCounted,
                               variance,
                               status: variance === 0 ? 'BALANCED' : variance > 0 ? 'OVERAGE' : 'SHORTAGE',

@@ -12,8 +12,75 @@ import { consolidateOrders, ConsolidatedBill } from '@/lib/orderConsolidation';
 const REPORTS_KEY = 'day_close_reports';
 
 async function loadReports(): Promise<DayCloseReport[]> {
-  const row = await readState<{ list: DayCloseReport[] }>(REPORTS_KEY);
-  return row && Array.isArray(row.value.list) ? row.value.list : [];
+  const sb = getSupabaseAdmin();
+  const rows = await fetchAllRows(() => sb
+    .from('orders')
+    .select('id, items, created_at')
+    .eq('status', 'daily_collection')
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false }));
+
+  const reports: DayCloseReport[] = [];
+  for (const row of rows) {
+    try {
+      const items = typeof row.items === 'string' ? JSON.parse(row.items) : row.items;
+      const report = Array.isArray(items)
+        ? items.find((i: any) => i?.id === 'DAY_CLOSE_REPORT')?.report
+        : null;
+      if (report?.date) reports.push(report);
+    } catch {}
+  }
+
+  try {
+    const state = await readState<{ list: DayCloseReport[] }>(REPORTS_KEY);
+    if (state && Array.isArray(state.value.list)) {
+      const ids = new Set(reports.map(r => r.id));
+      for (const report of state.value.list) {
+        if (!ids.has(report.id)) reports.push(report);
+      }
+    }
+  } catch (error: any) {
+    const message = String(error?.message || '');
+    if (!message.includes('public.app_state') && !message.includes('app_state') && !message.includes('schema cache')) {
+      throw error;
+    }
+  }
+
+  return reports.sort((a, b) => b.date.localeCompare(a.date));
+}
+
+async function replaceStoredReport(reportDate: string, report: DayCloseReport) {
+  const sb = getSupabaseAdmin();
+  const rows = await fetchAllRows(() => sb
+    .from('orders')
+    .select('id, items')
+    .eq('status', 'daily_collection')
+    .order('id', { ascending: true }));
+
+  const idsToDelete: number[] = [];
+  for (const row of rows) {
+    try {
+      const items = typeof row.items === 'string' ? JSON.parse(row.items) : row.items;
+      const stored = Array.isArray(items)
+        ? items.find((i: any) => i?.id === 'DAY_CLOSE_REPORT')?.report
+        : null;
+      if (stored?.date === reportDate) idsToDelete.push(Number(row.id));
+    } catch {}
+  }
+
+  if (idsToDelete.length > 0) {
+    const { error } = await sb.from('orders').delete().in('id', idsToDelete);
+    if (error) throw error;
+  }
+
+  const { error: insertError } = await sb.from('orders').insert({
+    table_number: 'DAILY-COLLECTION',
+    status: 'daily_collection',
+    items: JSON.stringify([{ id: 'DAY_CLOSE_REPORT', report }]),
+    total_amount: 0,
+    order_number: `Z-${reportDate.replace(/-/g, '')}`,
+  });
+  if (insertError) throw insertError;
 }
 
 export interface DayCloseReport {
@@ -23,6 +90,11 @@ export interface DayCloseReport {
   closed_at: string;
   closed_by: string;
   opening_float: number;
+  previous_day_balance: number;
+  cash_expense: number;
+  cash_withdrawal: number;
+  cash_top_up: number;
+  cash_sales_return: number;
   system_cash: number;
   system_upi: number;
   system_other: number;
@@ -33,6 +105,8 @@ export interface DayCloseReport {
   total_bills: number;
   cash_drops: number;
   expected_cash: number;
+  final_cash_balance: number;
+  final_card_total: number;
   physical_cash: number;
   variance: number;
   status: 'BALANCED' | 'OVERAGE' | 'SHORTAGE';
@@ -46,6 +120,21 @@ export interface DayCloseReport {
     'coins': number;
   };
   notes?: string;
+  order_summary?: {
+    success: { count: number; amount: number };
+    cancelled: { count: number; amount: number };
+    complimentary: { count: number; amount: number };
+    sales_return: { count: number; amount: number };
+    online: { count: number; amount: number };
+    advance_invoice: { count: number; amount: number };
+    advance_memo: { count: number; amount: number };
+  };
+  payment_details?: {
+    cash: number;
+    upi: number;
+    card: number;
+    other: number;
+  };
 }
 
 // Business day = India Standard Time (Vercel servers run in UTC, so never use server-local dates)
@@ -80,7 +169,6 @@ export async function GET(req: Request) {
       rawOrders = await fetchAllRows(() => getSupabaseAdmin()
         .from('orders')
         .select('*')
-        .in('status', ['completed'])
         .gte('created_at', fetchStart.toISOString())
         .lte('created_at', endObj.toISOString())
         .order('created_at', { ascending: false })
@@ -101,8 +189,10 @@ export async function GET(req: Request) {
       return NextResponse.json({ success: false, message: 'Could not load orders from the database. Try again.' }, { status: 503 });
     }
     const combinedRawOrders = [...(rawOrders || [])];
+    const completedRows = combinedRawOrders.filter(o => o.status === 'completed');
+    const cancelledRows = combinedRawOrders.filter(o => ['rejected', 'archived'].includes(o.status));
 
-    const consolidatedBills = consolidateOrders(combinedRawOrders);
+    const consolidatedBills = consolidateOrders(completedRows);
 
     // Filter bills belonging to this specific local day (by settled_at or created_at)
     const dayBills = consolidatedBills.filter(b => {
@@ -138,6 +228,50 @@ export async function GET(req: Request) {
       }
     });
 
+    const parseItems = (row: any): any[] => {
+      try {
+        const parsed = typeof row.items === 'string' ? JSON.parse(row.items) : row.items;
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+    const rowAmount = (row: any) => Number(row.total_amount || 0);
+    const hasMeta = (row: any, id: string) => parseItems(row).some((i: any) => i?.id === id);
+    const summaryRow = (rows: any[]) => ({
+      count: rows.length,
+      amount: rows.reduce((sum, row) => sum + rowAmount(row), 0),
+    });
+    const complimentaryRows = completedRows.filter(row =>
+      hasMeta(row, 'COMPLIMENTARY') ||
+      parseItems(row).some((i: any) => i?.id === 'SETTLEMENT_INFO' && i?.payment_method === 'COMPLIMENTARY'));
+    const salesReturnRows = combinedRawOrders.filter(row =>
+      row.status === 'sales_return' || hasMeta(row, 'SALES_RETURN'));
+    const onlineRows = completedRows.filter(row =>
+      /^(swiggy|zomato)/i.test(String(row.table_number || '')) ||
+      parseItems(row).some((i: any) =>
+        i?.id === 'SETTLEMENT_INFO' && ['SWIGGY', 'ZOMATO'].includes(String(i.payment_method || '').toUpperCase())));
+    const advanceInvoiceRows = combinedRawOrders.filter(row =>
+      row.status === 'advance_invoice' || hasMeta(row, 'ADVANCE_INVOICE'));
+    const advanceMemoRows = combinedRawOrders.filter(row =>
+      row.status === 'advance_memo' || hasMeta(row, 'ADVANCE_MEMO'));
+
+    const orderSummary = {
+      success: { count: dayBills.length, amount: grossSales },
+      cancelled: summaryRow(cancelledRows),
+      complimentary: summaryRow(complimentaryRows),
+      sales_return: summaryRow(salesReturnRows),
+      online: summaryRow(onlineRows),
+      advance_invoice: summaryRow(advanceInvoiceRows),
+      advance_memo: summaryRow(advanceMemoRows),
+    };
+    const paymentDetails = {
+      cash: systemCash,
+      upi: systemUpi,
+      card: systemUpi,
+      other: systemOther,
+    };
+
     // Check existing stored reports
     const allReports = await loadReports();
 
@@ -156,6 +290,8 @@ export async function GET(req: Request) {
         systemCash,
         systemUpi,
         systemOther,
+        orderSummary,
+        paymentDetails,
         defaultFloat: 2000
       },
       closedReport,
@@ -179,6 +315,11 @@ export async function POST(req: Request) {
       shift_start,
       closed_by = 'Cashier Desk',
       opening_float = 2000,
+      previous_day_balance,
+      cash_expense,
+      cash_withdrawal = 0,
+      cash_top_up = 0,
+      cash_sales_return = 0,
       system_cash = 0,
       system_upi = 0,
       system_other = 0,
@@ -188,6 +329,9 @@ export async function POST(req: Request) {
       service_charge = 0,
       total_bills = 0,
       cash_drops = 0,
+      final_card_total,
+      order_summary = {},
+      payment_details = {},
       physical_cash = 0,
       denominations = {
         '500': 0,
@@ -202,7 +346,15 @@ export async function POST(req: Request) {
     } = body;
 
     const reportDate = date || businessDate(new Date(), (await loadBilling()).dayStartHour);
-    const expected_cash = Number(opening_float) + Number(system_cash) - Number(cash_drops);
+    const previousBalance = Number(previous_day_balance ?? opening_float);
+    const expense = Number(cash_expense ?? cash_drops);
+    const expected_cash =
+      previousBalance +
+      Number(system_cash) +
+      Number(cash_top_up) -
+      expense -
+      Number(cash_withdrawal) -
+      Number(cash_sales_return);
     const variance = Number(physical_cash) - expected_cash;
 
     let status: 'BALANCED' | 'OVERAGE' | 'SHORTAGE' = 'BALANCED';
@@ -216,6 +368,11 @@ export async function POST(req: Request) {
       closed_at: new Date().toISOString(),
       closed_by,
       opening_float: Number(opening_float),
+      previous_day_balance: previousBalance,
+      cash_expense: expense,
+      cash_withdrawal: Number(cash_withdrawal),
+      cash_top_up: Number(cash_top_up),
+      cash_sales_return: Number(cash_sales_return),
       system_cash: Number(system_cash),
       system_upi: Number(system_upi),
       system_other: Number(system_other),
@@ -226,20 +383,33 @@ export async function POST(req: Request) {
       total_bills: Number(total_bills),
       cash_drops: Number(cash_drops),
       expected_cash,
+      final_cash_balance: expected_cash,
+      final_card_total: Number(final_card_total ?? system_upi),
       physical_cash: Number(physical_cash),
       variance,
       status,
       denominations,
-      notes: String(notes || '').trim()
+      notes: String(notes || '').trim(),
+      order_summary,
+      payment_details,
     };
 
     // Persist atomically (compare-and-swap). A Z-report is a financial record: if this fails we say so.
-    await updateState<{ list: DayCloseReport[] }, void>(REPORTS_KEY, () => ({ list: [] }), (v) => {
-      if (!Array.isArray(v.list)) v.list = [];
-      const existingIndex = v.list.findIndex(r => r.date === reportDate);
-      if (existingIndex >= 0) v.list[existingIndex] = newReport;
-      else v.list.unshift(newReport);
-    });
+    await replaceStoredReport(reportDate, newReport);
+
+    try {
+      await updateState<{ list: DayCloseReport[] }, void>(REPORTS_KEY, () => ({ list: [] }), (v) => {
+        if (!Array.isArray(v.list)) v.list = [];
+        const existingIndex = v.list.findIndex(r => r.date === reportDate);
+        if (existingIndex >= 0) v.list[existingIndex] = newReport;
+        else v.list.unshift(newReport);
+      });
+    } catch (error: any) {
+      const message = String(error?.message || '');
+      if (!message.includes('public.app_state') && !message.includes('app_state') && !message.includes('schema cache')) {
+        throw error;
+      }
+    }
 
     return NextResponse.json({
       success: true,
