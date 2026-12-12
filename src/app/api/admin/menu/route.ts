@@ -88,8 +88,16 @@ export async function GET(req: Request) {
 
 // Writes tolerate older table layouts: unknown columns are dropped and retried, and a
 // missing id default falls back to max(id)+1. Throws only when it truly cannot save.
-async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, rowId?: any): Promise<void> {
-  let body: any = { ...payload };
+async function resilientWrite(
+  sb: any,
+  mode: 'insert' | 'update',
+  payload: any,
+  rowId?: any,
+  knownColumns?: readonly string[],
+): Promise<void> {
+  let body: any = knownColumns
+    ? Object.fromEntries(Object.entries(payload).filter(([key]) => knownColumns.includes(key)))
+    : { ...payload };
   let lastError: any = null;
   for (let attempt = 0; attempt < 50; attempt++) {
     const q = mode === 'insert' ? sb.from('menu').insert([body]) : sb.from('menu').update(body).eq('id', rowId);
@@ -150,7 +158,7 @@ async function handleMutation(req: Request, action: string, id?: any, data?: any
     const sb = getSupabaseAdmin();
     const row = await findRow(sb, cleanId);
     if (row) {
-      await resilientWrite(sb, 'update', sanitized, row.id);
+      await resilientWrite(sb, 'update', sanitized, row.id, Object.keys(row));
     } else {
       const def: any = DEFAULT_MENU_ITEMS.find((d: any) => String(d.id) === cleanId);
       if (!def) return errorResponse(new Error('Item not found'), 404);
