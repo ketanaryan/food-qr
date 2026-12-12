@@ -386,7 +386,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           </button>
         </div>
 
-        <nav className="flex-1 px-3 py-6 space-y-2">
+        <nav className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-6 space-y-2">
           {links.map((link) => {
             const Icon = link.icon;
             const isActive = pathname === link.href;
