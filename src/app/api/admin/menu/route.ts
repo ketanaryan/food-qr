@@ -90,10 +90,12 @@ export async function GET(req: Request) {
 // missing id default falls back to max(id)+1. Throws only when it truly cannot save.
 async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, rowId?: any): Promise<void> {
   let body: any = { ...payload };
-  for (let attempt = 0; attempt < 12; attempt++) {
+  let lastError: any = null;
+  for (let attempt = 0; attempt < 50; attempt++) {
     const q = mode === 'insert' ? sb.from('menu').insert([body]) : sb.from('menu').update(body).eq('id', rowId);
     const { error } = await q;
     if (!error) return;
+    lastError = error;
     const msg = String(error.message || '');
     const col =
       msg.match(/Could not find the '([a-z_]+)' column of 'menu'/i)?.[1] ||
@@ -109,7 +111,7 @@ async function resilientWrite(sb: any, mode: 'insert' | 'update', payload: any, 
     }
     throw error;
   }
-  throw new Error('Could not save menu item');
+  throw lastError || new Error('Could not save menu item');
 }
 
 async function findRow(sb: any, cleanId: string): Promise<any | null> {
