@@ -280,6 +280,12 @@ export async function GET(req: Request) {
     return NextResponse.json({
       success: true,
       date: dateParam,
+      businessWindow: {
+        date: dateParam,
+        dayStartHour,
+        start: startObj.toISOString(),
+        end: endObj.toISOString(),
+      },
       openOrders,
       liveStats: {
         totalBills: dayBills.length,

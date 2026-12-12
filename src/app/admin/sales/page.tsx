@@ -108,6 +108,21 @@ export default function SalesReport() {
     }
   };
 
+  const formatBusinessWindow = () => {
+    const window = collectionData?.businessWindow;
+    if (!window?.start || !window?.end) return "";
+    const start = new Date(window.start);
+    const end = new Date(window.end);
+    const format = (date: Date) => date.toLocaleString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    return `${format(start)} → ${format(end)}`;
+  };
+
   const saveDailyCollection = async () => {
     if (!collectionData?.liveStats) return;
     const stats = collectionData.liveStats;
@@ -908,6 +923,11 @@ export default function SalesReport() {
                           <p className="text-xs text-gray-300 mt-1">
                             Hotel White Bliss • {collectionData?.date || new Date().toLocaleDateString('en-IN')}
                           </p>
+                          {collectionData?.businessWindow && (
+                            <p className="text-[11px] text-amber-300 mt-1 font-semibold">
+                              Business day: {formatBusinessWindow()}
+                            </p>
+                          )}
                         </div>
                         <button onClick={() => setCollectionOpen(false)} className="p-2 hover:bg-white/10 rounded-xl">
                           <X size={20} />
