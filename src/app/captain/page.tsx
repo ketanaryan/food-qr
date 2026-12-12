@@ -330,6 +330,38 @@ export default function CaptainPortal() {
     });
   };
 
+  const repeatOrder = (order: any) => {
+    let items: any[] = [];
+    try {
+      items = typeof order.items === "string" ? JSON.parse(order.items) : order.items;
+    } catch {
+      items = [];
+    }
+
+    const repeatItems = Array.isArray(items)
+      ? items.filter(i => i && i.id !== "NOTE" && i.id !== "DUE_PAYMENT")
+      : [];
+    if (repeatItems.length === 0) {
+      toast.error("No repeatable items found");
+      return;
+    }
+
+    setCart(prev => {
+      const next = { ...prev };
+      repeatItems.forEach((it: any) => {
+        const id = String(it.id);
+        const qty = Math.max(1, Number(it.qty || 1));
+        const item = menuItems.find(m => String(m.id) === id) || it;
+        next[id] = {
+          item,
+          qty: (next[id]?.qty || 0) + qty,
+        };
+      });
+      return next;
+    });
+    toast.success(`KOT #${order.order_number || order.id} added to cart`);
+  };
+
   const cartItems = Object.values(cart);
   const cartItemCount = cartItems.reduce((acc, c) => acc + c.qty, 0);
   const cartSubtotal = cartItems.reduce((acc, c) => acc + (c.item.price * c.qty), 0);
@@ -888,7 +920,16 @@ export default function CaptainPortal() {
                       <div key={ord.id} className="bg-gray-50 p-2.5 rounded-xl text-xs space-y-1">
                         <div className="flex justify-between font-bold text-gray-500 text-[11px]">
                           <span>KOT #{ord.order_number || String(ord.id).slice(0, 4)}</span>
-                          <span className="uppercase text-blue-600 font-extrabold">{ord.status}</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => repeatOrder(ord)}
+                              className="px-2 py-1 rounded-lg bg-blue-100 text-blue-800 font-extrabold hover:bg-blue-200"
+                            >
+                              Repeat KOT
+                            </button>
+                            <span className="uppercase text-blue-600 font-extrabold">{ord.status}</span>
+                          </div>
                         </div>
                         {Array.isArray(items) && items.filter(i => i.id !== "NOTE").map((it, idx) => (
                           <div key={idx} className="flex justify-between text-gray-800">
@@ -1156,24 +1197,34 @@ export default function CaptainPortal() {
           {/* FIXED BOTTOM ACTION BAR (When items in cart) */}
           {cartItemCount > 0 && (
             <div className="fixed bottom-0 left-0 w-full bg-white border-t border-zinc-200 p-3 px-4 shadow-xl z-50">
-              <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
-                <div>
-                  <span className="text-xs text-zinc-500 font-medium block">
-                    {cartItemCount} Items Selected
-                  </span>
-                  <span className="text-xl font-bold font-mono text-zinc-900">
-                    ₹{cartSubtotal}
-                  </span>
+              <div className="max-w-4xl mx-auto space-y-2">
+                <div className="max-h-24 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-2">
+                  {cartItems.map(({ item, qty }) => (
+                    <div key={item.id} className="flex items-center justify-between gap-3 py-1 text-xs">
+                      <span className="font-semibold text-zinc-800 truncate">{qty}x {item.name}</span>
+                      <span className="font-mono font-bold text-zinc-700">₹{Number(item.price) * qty}</span>
+                    </div>
+                  ))}
                 </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <span className="text-xs text-zinc-500 font-medium block">
+                      {cartItemCount} Items Selected
+                    </span>
+                    <span className="text-xl font-bold font-mono text-zinc-900">
+                      ₹{cartSubtotal}
+                    </span>
+                  </div>
 
-                <button
-                  onClick={handlePunchKOT}
-                  className="flex-1 max-w-sm py-3 bg-zinc-900 hover:bg-black active:scale-[0.99] text-white font-semibold text-xs tracking-wide uppercase rounded-xl transition shadow-md flex items-center justify-center gap-2"
-                >
-                  <Send size={15} />
-                  <span>Dispatch KOT to Kitchen</span>
-                  <ChevronRight size={15} />
-                </button>
+                  <button
+                    onClick={handlePunchKOT}
+                    className="flex-1 max-w-sm py-3 bg-zinc-900 hover:bg-black active:scale-[0.99] text-white font-semibold text-xs tracking-wide uppercase rounded-xl transition shadow-md flex items-center justify-center gap-2"
+                  >
+                    <Send size={15} />
+                    <span>Dispatch KOT to Kitchen</span>
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
               </div>
             </div>
           )}

@@ -161,6 +161,12 @@ export default function PetpoojaPOSPage() {
   const [waPhone, setWaPhone] = useState('');
   const [cashTendered, setCashTendered] = useState<number>(0);
   const [splitCashAmt, setSplitCashAmt] = useState<number>(0);
+  const [dueModal, setDueModal] = useState<{
+    isOpen: boolean;
+    data: any;
+  }>({ isOpen: false, data: null });
+  const [dueName, setDueName] = useState("");
+  const [duePhone, setDuePhone] = useState("");
 
   // Manager PIN Security Modal for Admin Back-Office
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
@@ -693,6 +699,46 @@ export default function PetpoojaPOSPage() {
       clearPending(orderIds);
       fetchOrders();
       toast.error(e.message || "Failed to mark as paid");
+    }
+  };
+
+  const recordDue = async () => {
+    if (!dueModal.data) return;
+    const cleanName = dueName.trim();
+    const cleanPhone = duePhone.replace(/\D/g, '').slice(-10);
+    if (!cleanName || cleanPhone.length !== 10) {
+      toast.error("Enter customer name and a valid 10-digit phone number");
+      return;
+    }
+
+    try {
+      const staffPin = typeof window !== 'undefined' ? (sessionStorage.getItem('wb_station_pin') || '1234') : '1234';
+      const res = await fetch('/api/admin/due-payments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-staff-pin': staffPin,
+        },
+        body: JSON.stringify({
+          name: cleanName,
+          phone: cleanPhone,
+          amount: dueModal.data.grandTotal,
+          table: dueModal.data.tableNumber,
+          order_ids: dueModal.data.orderIds,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'Could not record due');
+
+      toast.success(`Due recorded for ${cleanName}`);
+      setDueModal({ isOpen: false, data: null });
+      setDueName("");
+      setDuePhone("");
+      setSelectedTable(null);
+      setCart({});
+      fetchOrders();
+    } catch (error: any) {
+      toast.error(error.message || 'Could not record due');
     }
   };
 
@@ -2284,7 +2330,7 @@ export default function PetpoojaPOSPage() {
                         <Printer size={14} /> Print Bill / Tax Invoice
                       </button>
 
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                         <button
                           onClick={() => {
                             setCashTendered(grandTotal);
@@ -2351,6 +2397,22 @@ export default function PetpoojaPOSPage() {
                           className="py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md flex items-center justify-center gap-1"
                         >
                           <Split size={14} /> Split
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setDueModal({
+                              isOpen: true,
+                              data: {
+                                tableNumber: activeGroup.table,
+                                orderIds: activeGroup.orders.map((o: any) => o.id),
+                                grandTotal,
+                              },
+                            });
+                          }}
+                          className="py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-black text-xs uppercase rounded-xl transition shadow-md flex items-center justify-center gap-1"
+                        >
+                          <Clock size={14} /> Due
                         </button>
                       </div>
 
@@ -2774,6 +2836,56 @@ export default function PetpoojaPOSPage() {
       {/* ============================================================= */}
       {/* MODAL 2: PETPOOJA SETTLEMENT, TENDER & DIGITAL BILL            */}
       {/* ============================================================= */}
+      {dueModal.isOpen && dueModal.data && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl">
+            <div className="p-4 bg-amber-600 text-white">
+              <h3 className="font-black text-lg">Record Customer Due</h3>
+              <p className="text-xs text-white/90">Table {dueModal.data.tableNumber} • ₹{dueModal.data.grandTotal}</p>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Customer Name</label>
+                <input
+                  value={dueName}
+                  onChange={e => setDueName(e.target.value)}
+                  placeholder="Customer name"
+                  className="w-full border border-gray-300 rounded-xl p-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Phone Number</label>
+                <input
+                  value={duePhone}
+                  onChange={e => setDuePhone(e.target.value)}
+                  inputMode="tel"
+                  placeholder="10-digit mobile number"
+                  className="w-full border border-gray-300 rounded-xl p-2.5 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => {
+                    setDueModal({ isOpen: false, data: null });
+                    setDueName("");
+                    setDuePhone("");
+                  }}
+                  className="py-2.5 rounded-xl border border-gray-300 text-gray-700 font-bold text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={recordDue}
+                  className="py-2.5 rounded-xl bg-amber-600 text-white font-bold text-sm"
+                >
+                  Record Due
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {waModal.isOpen && waModal.data && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 sm:p-4 backdrop-blur-xs">
           <div className="bg-white rounded-3xl w-full max-w-sm sm:max-w-md overflow-hidden shadow-2xl animate-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col">
